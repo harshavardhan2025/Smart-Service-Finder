@@ -654,37 +654,38 @@ function ReviewsRewards() {
       {/* Header */}
       <header
         style={{
-          background: "linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%)",
-          color: "white",
-          padding: "40px 24px 30px 24px",
+          background: "var(--bg-card)",
+          borderBottom: "1px solid var(--border-color)",
+          color: "var(--text-main)",
+          padding: "24px clamp(16px, 2.5vw, 28px)",
         }}
       >
-        <div style={{ maxWidth: "780px", width: "100%", margin: "0 auto" }}>
+        <div style={{ maxWidth: "820px", width: "100%", margin: "0 auto" }}>
           <Link
             to="/"
             style={{
-              color: "rgba(255, 255, 255, 0.88)",
+              color: "var(--text-muted)",
               textDecoration: "none",
-              fontSize: "14px",
+              fontSize: "13px",
               display: "inline-flex",
               alignItems: "center",
               gap: "6px",
-              marginBottom: "16px",
+              marginBottom: "12px",
               fontWeight: 600,
             }}
           >
             ← Back to Home
           </Link>
-          <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}><FaGift /> Reviews & Rewards</span>
+          <h1 style={{ margin: "0 0 4px 0", fontSize: "26px", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.025em" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "9px" }}><FaGift size={20} style={{ color: "var(--primary)" }} /> Reviews & Rewards</span>
           </h1>
-          <p style={{ margin: 0, color: "rgba(255, 255, 255, 0.88)", fontSize: "14px", lineHeight: 1.5 }}>
+          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px", lineHeight: 1.5 }}>
             Review completed services to earn points and unlock rewards.
           </p>
         </div>
       </header>
 
-      <main className="dashboard-content" style={{ maxWidth: "780px", width: "100%", margin: "0 auto", padding: "28px clamp(16px, 2.5vw, 24px) 50px", boxSizing: "border-box" }}>
+      <main className="dashboard-content" style={{ maxWidth: "820px", width: "100%", margin: "0 auto", padding: "24px clamp(16px, 2.5vw, 28px) 56px", boxSizing: "border-box" }}>
         
         {/* Load Error */}
         {loadError && (
@@ -707,31 +708,33 @@ function ReviewsRewards() {
         {/* Points Dashboard */}
         <section
           style={{
-            background: "linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%)",
-            borderRadius: "17px",
+            background: "var(--bg-card)",
+            borderRadius: "16px",
             padding: "24px",
-            color: "white",
-            marginBottom: "28px",
-            boxShadow: "0 9px 26px rgba(124,58,237,.25)",
+            color: "var(--text-main)",
+            marginBottom: "24px",
+            border: "1px solid var(--border-color)",
+            boxShadow: "var(--shadow-xs)",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "20px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "20px" }}>
             <div>
-              <p style={{ margin: "0 0 4px 0", fontSize: "13px", color: "#c4b5fd" }}>Available Points</p>
-              <h2 style={{ margin: 0, fontSize: "42px", fontWeight: 900, display: "flex", alignItems: "center", gap: "10px" }}><FaStar style={{ color: "#ffd700", fontSize: "36px" }} /> {availablePoints}</h2>
-              <p style={{ margin: "7px 0 0 0", fontSize: "var(--fs-xs, 12px)", color: "#c4b5fd" }}>
-                Total earned: {totalPoints} pts &nbsp;|&nbsp; Redeemed: {spentPoints} pts
+              <p style={{ margin: "0 0 4px 0", fontSize: "12px", fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.06em", color: "var(--text-muted)" }}>Available Points</p>
+              <h2 style={{ margin: 0, fontSize: "38px", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.03em", display: "flex", alignItems: "center", gap: "10px" }}><FaStar style={{ color: "var(--accent)", fontSize: "28px" }} /> {availablePoints}</h2>
+              <p style={{ margin: "6px 0 0 0", fontSize: "12.5px", color: "var(--text-muted)" }}>
+                Total earned: {totalPoints} pts &nbsp;·&nbsp; Redeemed: {spentPoints} pts
               </p>
             </div>
-            <div style={{ minWidth: "160px", textAlign: "right" }}>
-              <p style={{ margin: "0 0 6px 0", fontSize: "var(--fs-xs, 12px)", color: "#c4b5fd" }}>Next reward at {maxPoints} pts</p>
+            <div style={{ minWidth: "180px", textAlign: "right" }}>
+              <p style={{ margin: "0 0 6px 0", fontSize: "12px", fontWeight: 500, color: "var(--text-muted)" }}>Next reward at {maxPoints} pts</p>
               <div
                 style={{
-                  width: "160px",
+                  width: "180px",
                   maxWidth: "100%",
-                  height: "10px",
-                  background: "rgba(255,255,255,.18)",
-                  borderRadius: "10px",
+                  height: "8px",
+                  background: "var(--bg-subtle)",
+                  border: "1px solid var(--border-color)",
+                  borderRadius: "999px",
                   overflow: "hidden",
                 }}
               >
@@ -739,13 +742,13 @@ function ReviewsRewards() {
                   style={{
                     width: `${progressPct}%`,
                     height: "100%",
-                    background: "linear-gradient(90deg, #a78bfa, #f0abfc)",
-                    borderRadius: "10px",
+                    background: "var(--primary)",
+                    borderRadius: "999px",
                     transition: "width .5s ease",
                   }}
                 />
               </div>
-              <p style={{ margin: "4px 0 0 0", fontSize: "11px", color: "#c4b5fd" }}>
+              <p style={{ margin: "4px 0 0 0", fontSize: "11.5px", color: "var(--text-muted)", fontWeight: 600 }}>
                 {availablePoints}/{maxPoints} pts
               </p>
             </div>
@@ -754,15 +757,16 @@ function ReviewsRewards() {
           <div
             style={{
               marginTop: "18px",
-              background: "rgba(255,255,255,.1)",
-              borderRadius: "11px",
+              background: "var(--bg-subtle)",
+              border: "1px solid var(--border-color)",
+              borderRadius: "10px",
               padding: "11px 14px",
               fontSize: "13px",
-              color: "#ede9fe",
+              color: "var(--text-secondary)",
               lineHeight: 1.45,
             }}
           >
-            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FaLightbulb style={{ color: "#fde047" }} /> <strong>How to earn:</strong></span> Submit a review after each completed service and earn <strong>+{POINTS_PER_REVIEW} pts</strong>.
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--text-main)" }}><FaLightbulb style={{ color: "var(--accent-text)" }} /> <strong>How to earn:</strong></span> Submit a review after each completed service and earn <strong>+{POINTS_PER_REVIEW} pts</strong>.
           </div>
         </section>
 
@@ -785,8 +789,8 @@ function ReviewsRewards() {
                       background: "var(--bg-card)",
                       borderRadius: "15px",
                       padding: "20px",
-                      border: "2px dashed #c4b5fd",
-                      boxShadow: "0 3px 12px rgba(0,0,0,.05)",
+                      border: "1px dashed var(--border-strong)",
+                      boxShadow: "var(--shadow-xs)",
                     }}
                   >
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px", flexWrap: "wrap", marginBottom: "14px" }}>
@@ -860,14 +864,13 @@ function ReviewsRewards() {
                       style={{
                         padding: "10px 20px",
                         background: isSubmitting
-                          ? "#94a3b8"
-                          : "linear-gradient(135deg, var(--primary), var(--primary-dark))",
+                          ? "var(--border-strong)"
+                          : "var(--primary)",
                         color: "white",
                         border: "none",
-                        borderBottom: isSubmitting ? "none" : "3px solid #3b0764",
-                        borderRadius: "9px",
-                        fontWeight: 800,
-                        fontSize: "13px",
+                        borderRadius: "10px",
+                        fontWeight: 700,
+                        fontSize: "13.5px",
                         cursor: isSubmitting ? "not-allowed" : "pointer",
                       }}
                     >
@@ -906,14 +909,15 @@ function ReviewsRewards() {
                   key={reward.id}
                   className="reward-card"
                   style={{
-                    backgroundColor: redeemed ? "#f0fdf4" : reward.bg,
-                    border: `2px solid ${redeemed ? "#16a34a" : canRedeem ? reward.color : "#e2e8f0"}`,
+                    backgroundColor: redeemed ? "var(--success-light)" : "var(--bg-card)",
+                    border: `1px solid ${redeemed ? "var(--success-border)" : canRedeem ? "var(--primary)" : "var(--border-color)"}`,
                     borderRadius: "14px",
                     padding: "18px",
                     display: "flex",
                     flexDirection: "column",
-                    opacity: !canRedeem && !redeemed ? 0.8 : 1,
-                    transition: "transform 0.2s",
+                    boxShadow: "var(--shadow-xs)",
+                    opacity: !canRedeem && !redeemed ? 0.88 : 1,
+                    transition: "border-color 0.16s ease",
                   }}
                 >
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "8px" }}>
@@ -937,8 +941,10 @@ function ReviewsRewards() {
                       fontSize: "13px",
                       cursor: (redeemed || !canRedeem || isRedeeming) ? "not-allowed" : "pointer",
                       border: "none",
-                      backgroundColor: redeemed ? "#16a34a" : canRedeem ? reward.color : "#e2e8f0",
-                      color: redeemed ? "white" : canRedeem ? "white" : "var(--text-muted)",
+                      backgroundColor: redeemed ? "var(--success)" : canRedeem ? "var(--primary)" : "var(--bg-subtle)",
+                      color: redeemed ? "#ffffff" : canRedeem ? "#ffffff" : "var(--text-muted)",
+                      border: redeemed || canRedeem ? "none" : "1px solid var(--border-color)",
+                      boxShadow: "none",
                       transition: "all 0.2s",
                     }}
                   >
@@ -1040,12 +1046,12 @@ function ReviewsRewards() {
 
                     {/* Threaded worker response */}
                     {r.reply && (
-                      <div style={{ marginTop: "12px", padding: "10px 14px", backgroundColor: "var(--primary-light)", borderLeft: "3px solid #8b5cf6", borderRadius: "8px", fontSize: "13px", marginLeft: "10px" }}>
+                      <div style={{ marginTop: "12px", padding: "10px 14px", backgroundColor: "var(--bg-subtle)", borderLeft: "3px solid var(--primary)", borderRadius: "8px", fontSize: "13px", marginLeft: "10px" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
-                          <span style={{ fontWeight: 800, color: "#6d28d9" }}><span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FaReply /> Professional Response:</span></span>
-                          <span style={{ fontSize: "11px", color: "#8b5cf6" }}><span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaCalendarAlt /> {r.replyDate}</span></span>
+                          <span style={{ fontWeight: 700, color: "var(--primary)" }}><span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FaReply /> Professional Response:</span></span>
+                          <span style={{ fontSize: "11px", color: "var(--text-muted)" }}><span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaCalendarAlt /> {r.replyDate}</span></span>
                         </div>
-                        <p style={{ margin: 0, color: "var(--primary-dark)", fontStyle: "normal" }}>{r.reply}</p>
+                        <p style={{ margin: 0, color: "var(--text-secondary)", fontStyle: "normal" }}>{r.reply}</p>
                       </div>
                     )}
                   </div>

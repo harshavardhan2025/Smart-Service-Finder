@@ -26,6 +26,7 @@ import {
   FaCreditCard,
   FaTimes
 } from "react-icons/fa";
+import { ServiceIcon } from "../components/OfficialIcon";
 import { getWalletBalance, addToWallet, syncWalletFromServer, setWalletBalance } from "../utils/wallet";
 
 const STATUS_STYLE = {
@@ -239,40 +240,45 @@ function Profile() {
       <div
         className="dashboard-header-block"
         style={{
-          background: "var(--hero-bg)",
-          color: "white",
-          padding: "30px clamp(16px, 2.5vw, 36px) 54px clamp(16px, 2.5vw, 36px)"
+          background: "var(--bg-card)",
+          borderBottom: "1px solid var(--border-color)",
+          color: "var(--text-main)",
+          padding: "24px clamp(16px, 2.5vw, 28px)"
         }}
       >
-        <Link
-          to="/" style={{ color: "rgba(255,255,255,0.88)",
-            textDecoration: "none",
-            fontSize: "14px",
-            display: "inline-flex",
-            alignItems: "center",
-            gap: "6px",
-            marginBottom: "20px"
-          }}
-        >
-          ← Back to Home
-        </Link>
-        <h1 style={{ margin: "0 0 4px 0", fontSize: "26px", fontWeight: 800 }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}><FaUserCircle /> My Profile</span>
-        </h1>
-        <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "14px" }}>
-          Manage your personal information and account settings
-        </p>
+        <div style={{ maxWidth: "760px", margin: "0 auto" }}>
+          <Link
+            to="/" style={{ color: "var(--text-muted)",
+              textDecoration: "none",
+              fontSize: "13px",
+              fontWeight: 600,
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "6px",
+              marginBottom: "12px"
+            }}
+          >
+            ← Back to Home
+          </Link>
+          <h1 style={{ margin: "0 0 4px 0", fontSize: "26px", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.025em" }}>
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "9px" }}><FaUserCircle size={22} style={{ color: "var(--primary)" }} /> My Profile</span>
+          </h1>
+          <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>
+            Manage your account details, wallet balance, and payment history
+          </p>
+        </div>
       </div>
 
-      {/* Avatar Card — overlaps header */}
-      <div className="profile-content" style={{ maxWidth: "720px", width: "100%", margin: "-36px auto 0 auto", padding: "0 clamp(16px, 2.5vw, 24px)", boxSizing: "border-box" }}>
+      {/* Content */}
+      <div className="profile-content" style={{ maxWidth: "760px", width: "100%", margin: "24px auto 0 auto", padding: "0 clamp(16px, 2.5vw, 24px)", boxSizing: "border-box" }}>
         <div
           className="profile-card premium-card"
           style={{
             backgroundColor: "var(--bg-card)",
-            borderRadius: "20px",
-            padding: "28px",
-            boxShadow: "0 8px 32px rgba(0,0,0,0.1)",
+            borderRadius: "16px",
+            border: "1px solid var(--border-color)",
+            padding: "24px",
+            boxShadow: "var(--shadow-xs)",
             marginBottom: "20px",
             display: "flex",
             alignItems: "center",
@@ -286,7 +292,7 @@ function Profile() {
               width: "80px",
               height: "80px",
               borderRadius: "50%",
-              background: "linear-gradient(135deg, var(--primary), var(--primary-dark))",
+              background: "var(--primary)",
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
@@ -294,7 +300,7 @@ function Profile() {
               fontWeight: 800,
               color: "white",
               flexShrink: 0,
-              boxShadow: "0 4px 14px rgba(76,175,80,0.4)"
+              boxShadow: "none"
             }}
           >
             {initials}
@@ -340,12 +346,12 @@ function Profile() {
               onClick={() => { setDraft(profile); setEditing(true); }}
               style={{
                 padding: "10px 20px",
-                background: "linear-gradient(135deg, #2196F3, #1565C0)",
+                background: "var(--primary)",
                 color: "white",
                 border: "none",
                 borderRadius: "10px",
                 fontWeight: 700,
-                fontSize: "14px",
+                fontSize: "13.5px",
                 cursor: "pointer",
                 whiteSpace: "nowrap"
               }}
@@ -371,30 +377,24 @@ function Profile() {
           </h3>
           <div className="wallet-cards-row" style={{ display: "flex", gap: "20px", flexWrap: "wrap" }}>
             {/* Wallet Balance Card */}
-            <div className="wallet-loyalty-card" style={{ flex: 1, minWidth: "200px", padding: "20px", borderRadius: "16px", background: "linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%)", color: "white" }}>
-              <div style={{ fontSize: "var(--fs-xs, 12px)", opacity: 0.9, fontWeight: 600, textTransform: "uppercase" }}>Available Wallet Balance</div>
-              <div style={{ fontSize: "32px", fontWeight: 800, margin: "8px 0" }}>₹{walletBal.toLocaleString()}</div>
+            <div className="wallet-loyalty-card" style={{ flex: 1, minWidth: "200px", padding: "20px", borderRadius: "14px", background: "var(--bg-subtle)", border: "1px solid var(--border-color)", color: "var(--text-main)" }}>
+              <div style={{ fontSize: "11.5px", color: "var(--text-muted)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>Available Wallet Balance</div>
+              <div style={{ fontSize: "30px", fontWeight: 800, margin: "8px 0 12px", color: "var(--text-main)", letterSpacing: "-0.02em" }}>₹{walletBal.toLocaleString("en-IN")}</div>
               <button 
                 onClick={() => setShowAddMoneyModal(true)}
-                style={{ padding: "8px 16px", backgroundColor: "var(--bg-card)", color: "var(--primary)", border: "none", borderRadius: "8px", fontWeight: 700, fontSize: "var(--fs-xs, 12px)", cursor: "pointer", transition: "all 0.2s" }}
-                onMouseEnter={(e) => e.currentTarget.style.transform = "scale(1.05)"}
-                onMouseLeave={(e) => e.currentTarget.style.transform = "scale(1)"}
+                style={{ padding: "8px 14px", backgroundColor: "var(--primary)", color: "#ffffff", border: "none", borderRadius: "8px", fontWeight: 700, fontSize: "12.5px", cursor: "pointer", boxShadow: "none" }}
               >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaPlus /> Add Money</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}><FaPlus size={10} /> Add Money</span>
               </button>
             </div>
 
             {/* Loyalty Tier Progress Card */}
-            <div className="wallet-loyalty-card" style={{ flex: 1, minWidth: "200px", padding: "20px", borderRadius: "16px", background: "linear-gradient(135deg, #b45309, #92400e)", color: "#ffffff" }}>
-              <div style={{ fontSize: "var(--fs-xs, 12px)", opacity: 0.9, fontWeight: 600, textTransform: "uppercase" }}>Loyalty Tier Status</div>
-              <div style={{ fontSize: "var(--fs-xl, 24px)", fontWeight: 800, margin: "8px 0", display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FaCrown style={{ color: "#ffd700" }} /> Rewards Member</span>
+            <div className="wallet-loyalty-card" style={{ flex: 1, minWidth: "200px", padding: "20px", borderRadius: "14px", background: "var(--accent-soft)", border: "1px solid var(--border-color)", color: "var(--text-main)" }}>
+              <div style={{ fontSize: "11.5px", color: "var(--accent-text)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em" }}>Rewards Status</div>
+              <div style={{ fontSize: "20px", fontWeight: 800, margin: "8px 0 6px", display: "flex", alignItems: "center", gap: "7px", color: "var(--text-main)" }}>
+                <FaCrown style={{ color: "var(--accent-text)" }} /> Rewards Member
               </div>
-              {/* Progress bar to Platinum */}
-              <div style={{ fontSize: "var(--fs-xs, 12px)", opacity: 0.9, marginBottom: "6px" }}>Earn points with every completed booking</div>
-              <div style={{ width: "100%", height: "8px", backgroundColor: "rgba(255,255,255,0.3)", borderRadius: "4px", overflow: "hidden" }}>
-                <div style={{ width: "100%", height: "100%", backgroundColor: "var(--bg-card)", borderRadius: "4px" }} />
-              </div>
+              <div style={{ fontSize: "12.5px", color: "var(--text-secondary)", lineHeight: 1.45 }}>Earn points automatically with every completed booking.</div>
             </div>
           </div>
         </div>
@@ -585,7 +585,7 @@ function Profile() {
                   style={{
                     flex: 1,
                     padding: "12px",
-                    background: "linear-gradient(135deg, var(--primary), var(--primary-dark))",
+                    background: "var(--primary)",
                     color: "white",
                     border: "none",
                     borderRadius: "10px",
@@ -689,19 +689,25 @@ function Profile() {
           </div>
 
           {/* Transaction Rows */}
+          {visibleTxns.length === 0 ? (
+            <div style={{ padding: "28px 16px", textAlign: "center", background: "var(--bg-subtle)", borderRadius: "12px", border: "1px dashed var(--border-strong)", color: "var(--text-muted)", fontSize: "13.5px" }}>
+              No payment transactions yet. Completed bookings and wallet top-ups will appear here.
+            </div>
+          ) : (
           <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
             {visibleTxns.map((txn) => {
-              const s = STATUS_STYLE[txn.status] || { color: "var(--text-secondary)", bg: "var(--primary-light)" };
+              const s = STATUS_STYLE[txn.status] || { color: "var(--text-secondary)", bg: "var(--bg-subtle)" };
               const txnIdentifier = txn._id || txn.id;
               const isOpen = expandedTxn === txnIdentifier;
+              const formattedAmt = Number(txn.amount || 0).toLocaleString("en-IN");
               return (
                 <div
                   key={txnIdentifier}
                   style={{
-                    border: `1.5px solid ${isOpen ? "var(--primary)" : "var(--border-color)"}`,
+                    border: `1px solid ${isOpen ? "var(--primary)" : "var(--border-color)"}`,
                     borderRadius: "12px",
                     overflow: "hidden",
-                    transition: "border 0.2s"
+                    transition: "border-color 0.16s ease"
                   }}
                 >
                   {/* Row */}
@@ -713,23 +719,25 @@ function Profile() {
                       alignItems: "center",
                       padding: "14px 16px",
                       cursor: "pointer",
-                      backgroundColor: isOpen ? "var(--primary-light)" : "var(--bg-card-hover)",
-                      transition: "background 0.2s"
+                      backgroundColor: isOpen ? "var(--primary-light)" : "var(--bg-subtle)",
+                      transition: "background 0.16s ease"
                     }}
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-                      <span style={{ fontSize: "22px" }}>{txn.icon}</span>
+                      <span style={{ width: "36px", height: "36px", borderRadius: "10px", background: "var(--bg-card)", border: "1px solid var(--border-color)", display: "inline-flex", alignItems: "center", justifyContent: "center", color: "var(--primary)", flexShrink: 0 }}>
+                        <ServiceIcon name={txn.service} size={15} />
+                      </span>
                       <div>
                         <p style={{ margin: 0, fontWeight: 700, fontSize: "14px", color: "var(--text-main)" }}>{txn.service}</p>
-                        <p style={{ margin: 0, fontSize: "var(--fs-xs, 12px)", color: "var(--text-secondary)" }}><FaCalendarAlt style={{ verticalAlign: "middle" }} /> {txn.date} &nbsp;·&nbsp; {txnIdentifier}</p>
+                        <p style={{ margin: 0, fontSize: "12px", color: "var(--text-muted)" }}><FaCalendarAlt size={10} style={{ verticalAlign: "-1px", marginRight: 4 }} />{txn.date} &nbsp;·&nbsp; {String(txnIdentifier).slice(-8).toUpperCase()}</p>
                       </div>
                     </div>
                     <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                      <span style={{ fontWeight: 800, fontSize: "15px", color: "var(--text-main)" }}>₹{txn.amount}</span>
-                      <span style={{ backgroundColor: s.bg, color: s.color, padding: "3px 10px", borderRadius: "20px", fontSize: "11px", fontWeight: 700 }}>
+                      <span style={{ fontWeight: 800, fontSize: "15px", color: "var(--text-main)" }}>₹{formattedAmt}</span>
+                      <span style={{ backgroundColor: s.bg, color: s.color, padding: "3px 10px", borderRadius: "999px", fontSize: "11px", fontWeight: 700 }}>
                         {txn.status}
                       </span>
-                      <span style={{ color: "var(--text-secondary)", fontSize: "var(--fs-xs, 12px)" }}>{isOpen ? <FaChevronUp /> : <FaChevronDown />}</span>
+                      <span style={{ color: "var(--text-muted)", fontSize: "11px" }}>{isOpen ? <FaChevronUp /> : <FaChevronDown />}</span>
                     </div>
                   </div>
 
@@ -738,7 +746,7 @@ function Profile() {
                     <div
                       className="txn-expanded-receipt"
                       style={{
-                        backgroundColor: "var(--bg-card-hover)",
+                        backgroundColor: "var(--bg-card)",
                         borderTop: "1px solid var(--border-color)",
                         padding: "14px 16px",
                         display: "grid",
@@ -751,12 +759,12 @@ function Profile() {
                         { label: "Transaction ID", value: txnIdentifier },
                         { label: "Worker", value: txn.worker },
                         { label: "Payment Method", value: txn.method },
-                        { label: "Amount", value: `₹${txn.amount}` },
+                        { label: "Amount", value: `₹${formattedAmt}` },
                         { label: "Date", value: txn.date },
                         { label: "Status", value: txn.status }
                       ].map(({ label, value }) => (
                         <div key={label}>
-                          <p style={{ margin: "0 0 2px 0", color: "var(--text-secondary)", fontSize: "11px", textTransform: "uppercase", fontWeight: 600, letterSpacing: "0.05em" }}>{label}</p>
+                          <p style={{ margin: "0 0 2px 0", color: "var(--text-muted)", fontSize: "11px", textTransform: "uppercase", fontWeight: 600, letterSpacing: "0.05em" }}>{label}</p>
                           <p style={{ margin: 0, color: "var(--text-main)", fontWeight: 600 }}>{value}</p>
                         </div>
                       ))}
@@ -766,6 +774,7 @@ function Profile() {
               );
             })}
           </div>
+          )}
 
           {/* Show More / Collapse Toggle */}
           {hiddenCount > 0 && (
@@ -808,27 +817,26 @@ function Profile() {
           </h3>
           <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
             {[
-              { to: "/my-bookings", label: "My Bookings", icon: FaClipboardList, color: "#2196F3", bg: "#eff6ff" },
-              { to: "/reviews", label: "Rewards", icon: FaGift, color: "#7c3aed", bg: "#f5f3ff" },
-              { to: "/support", label: "Support", icon: FaHeadset, color: "var(--success)", bg: "#f0fdf4" }
-            ].map(({ to, label, icon: LinkIcon, color, bg }) => (
+              { to: "/my-bookings", label: "My Bookings", icon: FaClipboardList },
+              { to: "/reviews", label: "Rewards", icon: FaGift },
+              { to: "/support", label: "Support", icon: FaHeadset }
+            ].map(({ to, label, icon: LinkIcon }) => (
               <Link
                 key={to}
                 to={to}
                 style={{
-                  backgroundColor: bg,
-                  color,
-                  padding: "10px 18px",
+                  backgroundColor: "var(--bg-subtle)",
+                  border: "1px solid var(--border-color)",
+                  color: "var(--text-main)",
+                  padding: "10px 16px",
                   borderRadius: "10px",
                   fontSize: "13px",
-                  fontWeight: 700,
+                  fontWeight: 600,
                   textDecoration: "none",
-                  transition: "opacity 0.2s"
+                  transition: "border-color 0.16s ease"
                 }}
-                onMouseEnter={(e) => (e.currentTarget.style.opacity = "0.75")}
-                onMouseLeave={(e) => (e.currentTarget.style.opacity = "1")}
               >
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><LinkIcon /> {label}</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "7px" }}><LinkIcon style={{ color: "var(--primary)" }} /> {label}</span>
               </Link>
             ))}
           </div>
@@ -916,7 +924,8 @@ function Profile() {
                   width: "100%",
                   padding: "12px",
                   borderRadius: "10px",
-                  border: "1.5px solid #cbd5e1",
+                  border: "1px solid var(--border-strong)",
+                  backgroundColor: "var(--bg-input)",
                   fontSize: "16px",
                   fontWeight: 800,
                   color: "var(--text-main)",

@@ -612,7 +612,7 @@ function UserDashboard() {
 
       <Navbar />
 
-      <div className="dashboard-content" style={{ maxWidth: "100%", width: "100%", margin: "0 auto", padding: "28px clamp(16px, 2.5vw, 36px)", boxSizing: "border-box" }}>
+      <div className="dashboard-content" style={{ maxWidth: "1180px", width: "100%", margin: "0 auto", padding: "24px clamp(16px, 2.5vw, 28px) 56px", boxSizing: "border-box" }}>
 
         {/* Greeting Banner */}
 
@@ -813,7 +813,7 @@ function UserDashboard() {
 
           <div className="premium-card metric-card" ref={walletCardRef} style={{ padding: "22px", display: "flex", alignItems: "center", gap: "18px" }}>
 
-            <div style={{ width: "52px", height: "52px", borderRadius: "12px", background: "linear-gradient(135deg, #6366f1, #4f46e5)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
+            <div style={{ width: "44px", height: "44px", borderRadius: "12px", background: "var(--primary-light)", color: "var(--primary)", display: "flex", justifyContent: "center", alignItems: "center", fontSize: "18px", flexShrink: 0 }}>
 
               <FaWallet />
 
@@ -833,7 +833,7 @@ function UserDashboard() {
 
           <div className="premium-card metric-card" ref={activeCardRef} style={{ padding: "22px", display: "flex", alignItems: "center", gap: "18px" }}>
 
-            <div style={{ width: "52px", height: "52px", borderRadius: "12px", background: "linear-gradient(135deg, var(--success), #059669)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
+            <div style={{ width: "44px", height: "44px", borderRadius: "12px", background: "var(--success-light)", color: "var(--text-success)", display: "flex", justifyContent: "center", alignItems: "center", fontSize: "18px", flexShrink: 0 }}>
 
               <FaCalendarCheck />
 
@@ -853,7 +853,7 @@ function UserDashboard() {
 
           <div className="premium-card metric-card" ref={totalCardRef} style={{ padding: "22px", display: "flex", alignItems: "center", gap: "18px" }}>
 
-            <div style={{ width: "52px", height: "52px", borderRadius: "12px", background: "linear-gradient(135deg, #f59e0b, #d97706)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
+            <div style={{ width: "44px", height: "44px", borderRadius: "12px", background: "var(--accent-soft)", color: "var(--accent-text)", display: "flex", justifyContent: "center", alignItems: "center", fontSize: "18px", flexShrink: 0 }}>
 
               <FaRegClock />
 

@@ -635,7 +635,7 @@ function MyBookings() {
           padding: "24px 20px"
         }}
       >
-        <div style={{ maxWidth: "820px", width: "100%", margin: "0 auto", padding: "0 clamp(14px, 2.5vw, 32px)", boxSizing: "border-box" }}>
+        <div style={{ maxWidth: "880px", width: "100%", margin: "0 auto", padding: "0 clamp(14px, 2.5vw, 28px)", boxSizing: "border-box" }}>
           <Link
             to="/"
             style={{
@@ -665,10 +665,10 @@ function MyBookings() {
       {/* Main Content Area */}
       <div
         style={{
-          maxWidth: "820px",
+          maxWidth: "880px",
           width: "100%",
           margin: "0 auto",
-          padding: "20px clamp(14px, 2.5vw, 32px) 48px",
+          padding: "20px clamp(14px, 2.5vw, 28px) 56px",
           boxSizing: "border-box"
         }}
       >

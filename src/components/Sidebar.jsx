@@ -13,6 +13,7 @@ import {
   FaSun,
   FaSignOutAlt,
   FaThLarge,
+  FaShieldAlt,
 } from "react-icons/fa";
 import { NavLink, Link } from "react-router-dom";
 
@@ -105,7 +106,8 @@ function Sidebar({ open: controlledOpen, onClose: controlledOnClose }) {
         { to: "/plans-offers", icon: <FaPercent size={13} />, label: "Plans & Offers" },
         { to: "/reviews", icon: <FaGift size={14} />, label: "Reviews & Rewards" },
         { to: "/support", icon: <FaHeadset size={14} />, label: "Support" },
-        { to: "/profile", icon: <FaUser size={14} />, label: "My Profile" }
+        { to: "/profile", icon: <FaUser size={14} />, label: "My Profile" },
+        { to: "/privacy", icon: <FaShieldAlt size={14} />, label: "Privacy" }
       );
     } else if (userRole === "worker") {
       sidebarSubtitle = userName ? `${userName.split(" ")[0]} · Provider` : "Service Provider";
@@ -117,22 +119,23 @@ function Sidebar({ open: controlledOpen, onClose: controlledOnClose }) {
           state: { resetTab: "profile" },
           icon: <FaUser size={14} />,
           label: "My Profile",
-        }
+        },
+        { to: "/privacy", icon: <FaShieldAlt size={14} />, label: "Privacy" }
       );
     } else if (userRole === "admin") {
       sidebarSubtitle = "Administrator";
       sectionTitle = "Administration";
-      links.push({
-        to: "/admin-dashboard",
-        icon: <FaThLarge size={14} />,
-        label: "Admin Dashboard",
-      });
+      links.push(
+        { to: "/admin-dashboard", icon: <FaThLarge size={14} />, label: "Admin Dashboard" },
+        { to: "/privacy", icon: <FaShieldAlt size={14} />, label: "Privacy" }
+      );
     }
   } else {
     links.push(
       { to: "/", icon: <FaHome size={15} />, label: "Home" },
       { to: "/plans-offers", icon: <FaPercent size={13} />, label: "Plans & Offers" },
-      { to: "/support", icon: <FaHeadset size={14} />, label: "Help & Support" }
+      { to: "/support", icon: <FaHeadset size={14} />, label: "Help & Support" },
+      { to: "/privacy", icon: <FaShieldAlt size={14} />, label: "Privacy" }
     );
   }
 

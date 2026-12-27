@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import Navbar from "../components/Navbar";
-import { useLocation } from "react-router-dom";
+import { useLocation, Link } from "react-router-dom";
+import { getAuthToken, getAuthHeaders } from "../utils/common";
 import {
   FaCreditCard,
   FaUserTie,
@@ -21,11 +22,12 @@ function SupportPage() {
   const passedBooking = location.state?.bookingId;
   const passedService = location.state?.service;
 
-  const [issue, setIssue] = useState(passedBooking ? `Regarding ${passedService} (ID: ${passedBooking.substr(-6).toUpperCase()}): ` : "");
+  const [issue, setIssue] = useState(passedBooking ? `Regarding ${passedService || "booking"} (ID: ${String(passedBooking).slice(-6).toUpperCase()}): ` : "");
   const [category, setCategory] = useState(passedBooking ? "worker" : "billing");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [success, setSuccess] = useState(false);
+  const [createdTicketId, setCreatedTicketId] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Dynamic FAQ Accordion State
@@ -34,6 +36,7 @@ function SupportPage() {
   const [history, setHistory] = useState([]);
   const [formError, setFormError] = useState("");
   const userName = sessionStorage.getItem("userName");
+  const isLoggedIn = Boolean(sessionStorage.getItem("userId") && getAuthToken());
 
   useEffect(() => {
     const savedEmail = sessionStorage.getItem("userEmail");
@@ -41,13 +44,10 @@ function SupportPage() {
   }, []);
 
   const fetchHistory = async () => {
-    const userIdentifier = userName || sessionStorage.getItem("userEmail");
-    if (!userIdentifier) return;
+    if (!getAuthToken()) return;
+    const userIdentifier = userName || sessionStorage.getItem("userEmail") || "";
     try {
-      const token = sessionStorage.getItem("authToken") || sessionStorage.getItem("token") || localStorage.getItem("authToken");
-      const headers = {};
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-      const resp = await fetch(`/api/complaints?reported_by=${encodeURIComponent(userIdentifier)}`, { headers });
+      const resp = await fetch(`/api/complaints?reported_by=${encodeURIComponent(userIdentifier)}`, { headers: getAuthHeaders() });
       if (resp.ok) setHistory(await resp.json());
     } catch (e) { console.error(e); }
   };
@@ -115,6 +115,9 @@ function SupportPage() {
         throw new Error(errData.error || errData.message || "Failed to submit support ticket.");
       }
 
+      const created = await resp.json().catch(() => ({}));
+      const realId = created?._id || created?.id || created?.complaint?._id || created?.data?._id || "";
+      setCreatedTicketId(realId ? String(realId).slice(-6).toUpperCase() : "");
       setSuccess(true);
       fetchHistory();
       setTimeout(() => {
@@ -135,17 +138,14 @@ function SupportPage() {
       {/* Dynamic Navbar */}
       <Navbar />
 
-      <div className="dashboard-content" style={{ maxWidth: "1120px", width: "100%", margin: "0 auto", padding: "44px clamp(16px, 2.5vw, 32px)", boxSizing: "border-box" }}>
+      <div className="dashboard-content" style={{ maxWidth: "1080px", width: "100%", margin: "0 auto", padding: "32px clamp(16px, 2.5vw, 28px) 56px", boxSizing: "border-box" }}>
         {/* Support Header */}
-        <div style={{ textAlign: "center", marginBottom: "50px" }}>
-          <span style={{ backgroundColor: "var(--primary-light)", color: "var(--primary)", padding: "6px 16px", borderRadius: "20px", fontSize: "var(--fs-xs, 12px)", fontWeight: 700, letterSpacing: "1px", textTransform: "uppercase" }}>
-            We're Here to Help 24/7
-          </span>
-          <h1 style={{ fontSize: "42px", fontWeight: 800, margin: "16px 0 8px 0", background: "linear-gradient(to right, var(--text-main), var(--text-muted))", WebkitBackgroundClip: "text",  }}>
-            Hi! How can we help you today?
+        <div style={{ textAlign: "center", marginBottom: "36px" }}>
+          <h1 style={{ fontSize: "clamp(26px, 3vw, 32px)", fontWeight: 800, margin: "0 0 8px 0", color: "var(--text-main)", letterSpacing: "-0.025em" }}>
+            How can we help you?
           </h1>
-          <p style={{ color: "var(--text-muted)", fontSize: "16px", maxWidth: "600px", margin: "0 auto" }}>
-            Have a question or need help? Browse our quick answers below or send us a message!
+          <p style={{ color: "var(--text-muted)", fontSize: "15px", maxWidth: "520px", margin: "0 auto", lineHeight: 1.5 }}>
+            Browse quick answers below or send our team a support message.
           </p>
         </div>
 
@@ -199,12 +199,25 @@ function SupportPage() {
           </div>
 
           {/* RIGHT COLUMN: SUBMIT TICKET FORM */}
-          <div className="premium-card" style={{ padding: "40px" }}>
+          <div className="premium-card" style={{ padding: "28px", border: "1px solid var(--border-color)", borderRadius: "16px", boxShadow: "var(--shadow-xs)" }}>
             <h2 style={{ fontSize: "22px", fontWeight: 800, color: "var(--text-main)", marginBottom: "24px", display: "flex", alignItems: "center", gap: "10px" }}>
               <FaEnvelopeOpenText style={{ color: "var(--primary)" }} /> Send us a Message
             </h2>
 
-            {success ? (
+            {!isLoggedIn ? (
+              <div style={{ textAlign: "center", padding: "32px 16px", background: "var(--bg-subtle)", borderRadius: "12px", border: "1px dashed var(--border-strong)" }}>
+                <FaLock style={{ fontSize: "28px", color: "var(--primary)", marginBottom: "12px" }} />
+                <h3 style={{ margin: "0 0 6px 0", fontSize: "17px", fontWeight: 700, color: "var(--text-main)" }}>Sign in to submit a ticket</h3>
+                <p style={{ margin: "0 0 18px 0", fontSize: "13.5px", color: "var(--text-muted)", lineHeight: 1.5 }}>
+                  Please log in so our team can link your request to your account and track replies in your ticket history.
+                </p>
+                <Link to="/login" style={{ textDecoration: "none" }}>
+                  <button type="button" className="btn-primary" style={{ padding: "11px 22px", borderRadius: "10px", fontSize: "13.5px", fontWeight: 700, cursor: "pointer" }}>
+                    Sign In to Continue
+                  </button>
+                </Link>
+              </div>
+            ) : success ? (
               <div style={{ textAlign: "center", padding: "40px 10px" }}>
                 <FaCheckCircle style={{ fontSize: "52px", color: "var(--primary)", marginBottom: "16px" }} />
                 <h3 style={{ fontSize: "20px", fontWeight: 800, color: "var(--primary)", marginBottom: "8px" }}>Ticket Submitted!</h3>
@@ -212,7 +225,7 @@ function SupportPage() {
                   Your support request has been logged. We'll contact you at <strong>{email}</strong> within 24 hours.
                 </p>
                 <div className="inline-alert inline-alert-success" style={{ marginTop: 16, justifyContent: "center", display: "flex", alignItems: "center", gap: "8px" }}>
-                  <FaTicketAlt /> Ticket ID: #{Math.random().toString(36).slice(2,8).toUpperCase()} — Keep this for reference
+                  <FaTicketAlt /> {createdTicketId ? `Ticket ID: #${createdTicketId} — Keep this for reference` : "Your ticket has been saved to your history below"}
                 </div>
               </div>
             ) : (
@@ -340,8 +353,8 @@ function SupportPage() {
 
         </div>
 
-        {/* 📜 TICKET HISTORY SECTION: SHOW PAST GRIEVANCES */}
-        {userName && (
+        {/* Past Messages (Authenticated Users) */}
+        {isLoggedIn && (
           <div className="premium-card" style={{ marginTop: "60px", padding: "35px" }}>
             <h2 style={{ fontSize: "22px", fontWeight: 800, color: "var(--text-main)", marginBottom: "20px", display: "flex", alignItems: "center", gap: "10px" }}>
               <FaHistory style={{ color: "var(--primary)" }} /> Your Past Messages
@@ -360,22 +373,39 @@ function SupportPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {history.map(item => (
-                      <tr key={item._id} style={{ borderBottom: "1px solid var(--border)", color: "var(--text-main)", fontSize: "14px" }}>
-                        <td style={{ padding: "14px 10px" }}>{new Date(item.createdAt).toLocaleDateString()}</td>
-                        <td style={{ padding: "14px 10px", fontWeight: 600 }}>{item.issue_type}</td>
-                        <td style={{ padding: "14px 10px", opacity: 0.8 }}>{item.description?.substring(0, 50)}...</td>
-                        <td style={{ padding: "14px 10px" }}>
-                          <span style={{
-                            padding: "4px 10px", borderRadius: "20px", fontSize: "11px", fontWeight: 700,
-                            backgroundColor: item.status === "Resolved" ? "var(--primary-light)" : item.status === "Cancelled" ? "var(--danger)" : "#eab308",
-                            color: item.status === "Resolved" ? "var(--primary-dark)" : "white"
-                          }}>
-                            {item.status.toUpperCase()}
-                          </span>
-                        </td>
-                      </tr>
-                    ))}
+                    {history.map(item => {
+                      const rawDesc = String(item.description || "");
+                      const msgMatch = rawDesc.match(/Message:\s*(.*)$/i);
+                      const cleanMsg = msgMatch ? msgMatch[1].trim() : rawDesc;
+                      const isResolved = item.status === "Resolved";
+                      const isCancelled = item.status === "Cancelled";
+                      return (
+                        <tr key={item._id} style={{ borderBottom: "1px solid var(--border-color)", color: "var(--text-main)", fontSize: "14px" }}>
+                          <td style={{ padding: "14px 10px", whiteSpace: "nowrap", color: "var(--text-secondary)" }}>
+                            {new Date(item.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                          </td>
+                          <td style={{ padding: "14px 10px", fontWeight: 600 }}>
+                            {String(item.issue_type || "Support").replace(/^SUPPORT TICKET:\s*/i, "")}
+                          </td>
+                          <td style={{ padding: "14px 10px", color: "var(--text-secondary)", maxWidth: "420px" }}>
+                            {cleanMsg.length > 90 ? `${cleanMsg.slice(0, 88)}…` : cleanMsg}
+                          </td>
+                          <td style={{ padding: "14px 10px" }}>
+                            <span style={{
+                              padding: "4px 10px",
+                              borderRadius: "999px",
+                              fontSize: "11px",
+                              fontWeight: 700,
+                              backgroundColor: isResolved ? "var(--success-light)" : isCancelled ? "var(--danger-light)" : "var(--warning-light)",
+                              color: isResolved ? "var(--text-success)" : isCancelled ? "var(--text-danger)" : "var(--text-warning)",
+                              border: `1px solid ${isResolved ? "var(--success-border)" : isCancelled ? "var(--danger-border)" : "var(--warning-border)"}`,
+                            }}>
+                              {item.status || "Pending"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>

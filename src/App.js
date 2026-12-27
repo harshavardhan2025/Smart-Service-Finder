@@ -25,6 +25,7 @@ const MyBookings = lazy(() => import("./pages/MyBookings"));
 const ReviewsRewards = lazy(() => import("./pages/ReviewsRewards"));
 const Profile = lazy(() => import("./pages/Profile"));
 const PlansOffers = lazy(() => import("./pages/PlansOffers"));
+const PrivacyPolicy = lazy(() => import("./pages/PrivacyPolicy"));
 const AiChatBot = lazy(() => import("./components/AiChatBot"));
 
 function restoreSession() {
@@ -146,12 +147,13 @@ function App() {
           <Route path="/admin-dashboard" element={<PrivateRoute allowedRoles={["admin"]}><AdminDashboard /></PrivateRoute>} />
           <Route path="/login" element={<Login />} />
           <Route path="/signup" element={<Signup />} />
-          <Route path="/support" element={<PrivateRoute><SupportPage /></PrivateRoute>} />
+          <Route path="/support" element={<SupportPage />} />
           <Route path="/my-bookings" element={<PrivateRoute><MyBookings /></PrivateRoute>} />
           <Route path="/reviews" element={<PrivateRoute><ReviewsRewards /></PrivateRoute>} />
           <Route path="/profile" element={<PrivateRoute><Profile /></PrivateRoute>} />
           <Route path="/plans-offers" element={<PlansOffers />} />
           <Route path="/plans" element={<PlansOffers />} />
+          <Route path="/privacy" element={<PrivacyPolicy />} />
         </Routes>
         <AiChatBot />
       </Suspense>
