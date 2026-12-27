@@ -1,283 +1,345 @@
 import { Link, useNavigate } from "react-router-dom";
-import { FaStar, FaMapMarkerAlt, FaCheckCircle, FaBolt, FaClock, FaLock, FaShieldAlt, FaMagic } from "react-icons/fa";
+import Navbar from "../components/Navbar";
+import { ServiceIcon } from "../components/OfficialIcon";
+import {
+  FaArrowLeft,
+  FaStar,
+  FaMapMarkerAlt,
+  FaCheckCircle,
+  FaBolt,
+  FaClock,
+  FaLock,
+  FaShieldAlt,
+  FaTools,
+  FaArrowRight,
+} from "react-icons/fa";
 
 function WorkerProfile() {
   const navigate = useNavigate();
-  const worker = JSON.parse(localStorage.getItem("selected_worker")) || {
-    name: "Dr. Priya Sen",
-    service: "Doctors & Medical",
-    rating: 4.8,
-    distance: "1.5 KM",
-    city: "Bangalore",
-    price: 599
-  };
 
-  const calculatedPrice = worker.price || (worker.service?.includes("Carpentry") ? 399 : worker.service?.includes("Plumbing") ? 299 : worker.service?.includes("Doctors") ? 599 : 349);
+  const worker = (() => {
+    try {
+      const parsed = JSON.parse(localStorage.getItem("selected_worker") || "null");
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {}
+    return {
+      name: "Service Professional",
+      service: "Home Service",
+      rating: 4.5,
+      distance: "1.0 km",
+      city: "Kakinada",
+      price: 350,
+    };
+  })();
+
+  const isCustomer =
+    Boolean(sessionStorage.getItem("userId")) &&
+    sessionStorage.getItem("userRole") === "user";
+
+  const calculatedPrice =
+    worker.price ||
+    (worker.service?.includes("Carpentry")
+      ? 399
+      : worker.service?.includes("Plumbing")
+        ? 299
+        : worker.service?.includes("Doctors")
+          ? 599
+          : 349);
+
+  const formattedPrice = Math.round(
+    Number(String(calculatedPrice).replace(/[^\d.]/g, "")) || 350
+  ).toLocaleString("en-IN");
 
   const getResponseTime = (distanceKm) => {
-    if (distanceKm === undefined) return "< 15 Mins (Fast)";
-    if (distanceKm < 1) return "< 15 Mins (Fast)";
-    if (distanceKm < 3) return "< 30 Mins (Standard)";
-    if (distanceKm < 8) return "< 45 Mins (Moderate)";
-    return "< 60 Mins (Extended)";
+    if (distanceKm === undefined) return "< 15 mins";
+    if (distanceKm < 1) return "< 15 mins";
+    if (distanceKm < 3) return "< 30 mins";
+    if (distanceKm < 8) return "< 45 mins";
+    return "< 60 mins";
   };
+
+  const distanceLabel =
+    worker.distanceKm !== undefined
+      ? worker.distanceKm < 0.5
+        ? "< 0.5 km"
+        : `${worker.distanceKm} km`
+      : worker.distance || "1.0 km";
+
+  const shortCity = String(worker.city || worker.location || "Nearby")
+    .split(",")[0]
+    .trim();
 
   const handleInitiateBooking = () => {
     const userId = sessionStorage.getItem("userId");
     const userRole = sessionStorage.getItem("userRole");
     if (!userId || userRole !== "user") {
-       if (userId) {
-         alert("🔑 Customer Account Required!\n\nLogging you out now. Please log in with a customer account to schedule bookings.");
-         sessionStorage.clear();
-         localStorage.removeItem("userLocation");
-         localStorage.removeItem("userCity");
-         localStorage.removeItem("userCoordsLat");
-         localStorage.removeItem("userCoordsLng");
-       } else {
-         alert("🔑 Sign-in Required!\n\nPlease login first to reserve this worker and complete the service schedule.");
-       }
-       navigate("/login");
-       return;
+      if (userId) {
+        alert(
+          "Customer Account Required!\n\nLogging you out now. Please log in with a customer account to schedule bookings."
+        );
+        sessionStorage.clear();
+        localStorage.removeItem("userLocation");
+        localStorage.removeItem("userCity");
+        localStorage.removeItem("userCoordsLat");
+        localStorage.removeItem("userCoordsLng");
+      } else {
+        alert(
+          "Sign-in Required!\n\nPlease login first to reserve this worker and complete the service schedule."
+        );
+      }
+      navigate("/login");
+      return;
     }
     navigate("/booking");
   };
 
   const getInitials = (name) => {
     if (!name) return "?";
-    const parts = name.split(" ");
-    const cleanParts = parts.filter(p => !/^(dr|mr|ms|mrs)\.?$/i.test(p));
-    if (cleanParts.length === 0) return name.charAt(0).toUpperCase();
+    const cleanParts = String(name)
+      .split(" ")
+      .filter((p) => p && !/^(dr|mr|ms|mrs)\.?$/i.test(p));
+    if (cleanParts.length === 0) return String(name).charAt(0).toUpperCase();
     if (cleanParts.length === 1) return cleanParts[0].charAt(0).toUpperCase();
     return (cleanParts[0].charAt(0) + cleanParts[1].charAt(0)).toUpperCase();
   };
 
-  const getAvatarColor = (name) => {
-    const colors = [
-      "#0d9488", // Teal
-      "#0284c7", // Sky
-      "#4f46e5", // Indigo
-      "#7c3aed", // Violet
-      "#c026d3", // Fuchsia
-      "#db2777", // Pink
-      "#e11d48", // Rose
-      "#2563eb", // Blue
-    ];
-    if (!name) return colors[0];
-    let hash = 0;
-    for (let i = 0; i < name.length; i++) {
-      hash = name.charCodeAt(i) + ((hash << 5) - hash);
-    }
-    const index = Math.abs(hash) % colors.length;
-    return colors[index];
-  };
+  const cleanName = String(worker.name || "Service Professional").replace(/\.+$/, "");
+
+  const metrics = [
+    {
+      label: "Service",
+      value: worker.service || "Home Service",
+      icon: <ServiceIcon name={worker.service} size={13} style={{ color: "var(--primary)" }} />,
+    },
+    {
+      label: "Location",
+      value: `${distanceLabel} · ${shortCity}`,
+      icon: <FaMapMarkerAlt size={13} style={{ color: "var(--primary)" }} />,
+    },
+    {
+      label: "Rating",
+      value: `${worker.rating || "4.5"} / 5.0`,
+      icon: <FaStar size={13} style={{ color: "var(--accent)" }} />,
+    },
+    {
+      label: "Arrival",
+      value: getResponseTime(worker.distanceKm),
+      icon: <FaBolt size={12} style={{ color: "var(--success)" }} />,
+    },
+  ];
+
+  const guarantees = [
+    {
+      icon: <FaShieldAlt size={13} style={{ color: "var(--success)" }} />,
+      text: "Background-verified & certified professional",
+    },
+    {
+      icon: <FaTools size={12} style={{ color: "var(--primary)" }} />,
+      text: "Equipped with modern, sanitized tools",
+    },
+    {
+      icon: <FaClock size={13} style={{ color: "var(--accent-text)" }} />,
+      text: "On-time service arrival guarantee",
+    },
+  ];
 
   return (
-    <div
-      className="fade-in dashboard-container"
-      style={{
-        minHeight: "100vh",
-        padding: "40px 24px",
-      }}
-    >
-      <div style={{ maxWidth: "600px", margin: "0 auto" }}>
-        {/* Breadcrumb / Back button */}
+    <div style={{ minHeight: "100vh", background: "var(--bg-main)", fontFamily: "var(--font-sans)" }}>
+      <Navbar />
+
+      <div style={{ maxWidth: "560px", width: "100%", margin: "0 auto", padding: "28px 16px 56px", boxSizing: "border-box" }}>
+        {/* Back Link */}
         <Link
           to="/"
           style={{
             color: "var(--text-secondary)",
             textDecoration: "none",
-            fontSize: "14px",
+            fontSize: "13.5px",
+            fontWeight: 600,
             display: "inline-flex",
             alignItems: "center",
-            gap: "6px",
-            marginBottom: "var(--fs-xl, 24px)",
-            fontWeight: 600
+            gap: "7px",
+            marginBottom: "18px",
           }}
         >
-          ← Back to Services
+          <FaArrowLeft size={11} /> Back to Services
         </Link>
 
-        {/* Premium Profile card */}
+        {/* Main Card */}
         <div
-          className="premium-card"
           style={{
-            padding: 0,
-            position: "relative"
+            background: "var(--bg-card)",
+            borderRadius: "20px",
+            border: "1px solid var(--border-color)",
+            boxShadow: "0 8px 32px -12px rgba(15, 23, 42, 0.14)",
+            overflow: "hidden",
           }}
         >
-          {/* Header Banner */}
+          {/* Header */}
           <div
             style={{
-              background: "var(--primary-grad)",
-              padding: "40px 32px",
-              color: "white",
-              position: "relative"
+              background: "var(--hero-bg)",
+              padding: "26px 26px 24px",
+              color: "#ffffff",
+              display: "flex",
+              alignItems: "center",
+              gap: "16px",
             }}
           >
-            {/* Verified Professional Badge */}
-            <span
+            <div
               style={{
-                position: "absolute",
-                top: "var(--fs-xl, 24px)",
-                right: "var(--fs-xl, 24px)",
-                backgroundColor: "var(--primary)",
-                backdropFilter: "blur(4px)",
-                color: "white",
-                padding: "6px 12px",
-                borderRadius: "20px",
-                fontSize: "11px",
-                fontWeight: 700,
-                letterSpacing: "0.05em",
-                display: "inline-flex",
+                width: "60px",
+                height: "60px",
+                borderRadius: "16px",
+                background: "rgba(255, 255, 255, 0.14)",
+                border: "1.5px solid rgba(255, 255, 255, 0.28)",
+                display: "flex",
                 alignItems: "center",
-                gap: "6px",
-                boxShadow: "0 2px 8px rgba(0,0,0,0.15)",
-                border: "1px solid rgba(255, 255, 255, 0.15)"
+                justifyContent: "center",
+                fontSize: "20px",
+                fontWeight: 800,
+                color: "#ffffff",
+                flexShrink: 0,
+                letterSpacing: "0.02em",
               }}
             >
-              Verified Professional <FaCheckCircle size={12} />
-            </span>
+              {getInitials(cleanName)}
+            </div>
 
-            <div style={{ display: "flex", gap: "20px", alignItems: "center" }}>
-              {/* Profile Avatar Badge with Color-Coded Initials */}
-              <div
-                style={{
-                  width: "72px",
-                  height: "72px",
-                  borderRadius: "50%",
-                  backgroundColor: getAvatarColor(worker.name),
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontSize: "var(--fs-xl, 24px)",
-                  fontWeight: 800,
-                  boxShadow: "0 8px 20px rgba(0,0,0,0.15)",
-                  color: "white",
-                  border: "2px solid white",
-                  flexShrink: 0
-                }}
-              >
-                {getInitials(worker.name)}
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "4px" }}>
+                <h1 style={{ margin: 0, fontSize: "21px", fontWeight: 800, color: "#ffffff", letterSpacing: "-0.02em", lineHeight: 1.2 }}>
+                  {cleanName}
+                </h1>
               </div>
-              <div>
-                <h2 style={{ margin: 0, fontSize: "var(--fs-xl, 24px)", fontWeight: 800, color: "white" }}>
-                  {worker.name}
-                </h2>
+              <div style={{ display: "flex", alignItems: "center", gap: "10px", flexWrap: "wrap" }}>
+                <span style={{ fontSize: "13.5px", color: "var(--hero-subtext)", fontWeight: 500 }}>
+                  {worker.service || "Home Service"}
+                </span>
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "4px",
+                    fontSize: "11px",
+                    fontWeight: 700,
+                    color: "#d1fae5",
+                    background: "rgba(16, 185, 129, 0.2)",
+                    border: "1px solid rgba(52, 211, 153, 0.35)",
+                    padding: "2px 8px",
+                    borderRadius: "999px",
+                  }}
+                >
+                  <FaCheckCircle size={10} /> Verified
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Profile details */}
-          <div style={{ padding: "32px" }}>
-            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "24px 20px", marginBottom: "28px" }}>
-              <div>
-                <label style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 500, color: "var(--text-secondary)" }}>Specialization</label>
-                <p style={{ margin: "4px 0 0 0", fontSize: "16px", fontWeight: 700, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "6px" }}>
-                  {worker.service}
-                </p>
-              </div>
-              <div>
-                <label style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 500, color: "var(--text-secondary)" }}>Location & Proximity</label>
-                <p style={{ margin: "4px 0 0 0", fontSize: "16px", fontWeight: 700, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "6px" }}>
-                  <FaMapMarkerAlt size={14} style={{ color: "var(--danger)" }} /> {worker.distanceKm !== undefined ? (worker.distanceKm < 0.5 ? "below 0.5 KM" : `${worker.distanceKm} KM`) : (worker.distance || "1.0 KM")} Away ({worker.city})
-                </p>
-              </div>
-              <div>
-                <label style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 500, color: "var(--text-secondary)" }}>Overall Rating</label>
-                <p style={{ margin: "4px 0 0 0", fontSize: "16px", fontWeight: 700, color: "var(--warning)", display: "flex", alignItems: "center", gap: "6px" }}>
-                  <FaStar size={14} style={{ color: "var(--warning)" }} /> {worker.rating || "4.5"} / 5.0
-                </p>
-              </div>
-              <div>
-                <label style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 500, color: "var(--text-secondary)" }}>Response Time</label>
-                <p style={{ margin: "4px 0 0 0", fontSize: "16px", fontWeight: 700, color: "var(--primary)", display: "flex", alignItems: "center", gap: "6px" }}>
-                  <FaBolt size={14} style={{ color: "var(--warning)" }} /> {getResponseTime(worker.distanceKm)}
-                </p>
-              </div>
+          {/* Body */}
+          <div style={{ padding: "24px 26px 26px" }}>
+            {/* 2x2 Metric Tiles */}
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px", marginBottom: "20px" }}>
+              {metrics.map((m) => (
+                <div
+                  key={m.label}
+                  style={{
+                    background: "var(--bg-subtle)",
+                    border: "1px solid var(--border-color)",
+                    borderRadius: "12px",
+                    padding: "12px 14px",
+                    minWidth: 0,
+                  }}
+                >
+                  <div style={{ fontSize: "11px", fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.05em", marginBottom: "5px" }}>
+                    {m.label}
+                  </div>
+                  <div style={{ fontSize: "14px", fontWeight: 700, color: "var(--text-main)", display: "flex", alignItems: "center", gap: "6px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                    {m.icon}
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{m.value}</span>
+                  </div>
+                </div>
+              ))}
             </div>
 
-            {/* Price section */}
+            {/* Clean Rate Row */}
             <div
               style={{
-                backgroundColor: "var(--primary-light)",
-                border: "1.5px solid var(--primary)",
-                borderRadius: "16px",
-                padding: "16px 20px",
-                marginBottom: "28px",
                 display: "flex",
-                justifyContent: "center",
                 alignItems: "center",
-                gap: "10px"
+                justifyContent: "space-between",
+                padding: "14px 18px",
+                borderRadius: "14px",
+                background: "var(--primary-light)",
+                border: "1px solid var(--border-color)",
+                marginBottom: "22px",
+                gap: "12px",
               }}
             >
-              <span style={{ fontSize: "14px", color: "var(--primary-dark)", fontWeight: 600 }}>
-                Standard Service Rate:
-              </span>
-              <span style={{ fontSize: "var(--fs-xl, 24px)", fontWeight: 800, color: "var(--primary-dark)", display: "flex", alignItems: "center" }}>
-                ₹{calculatedPrice}
-                <span style={{ fontSize: "14px", fontWeight: 500, marginLeft: "4px", color: "var(--text-secondary)" }}>/ visit</span>
-              </span>
-            </div>
-
-            <div style={{ marginBottom: "28px" }} />
-
-            {/* Badges / Guarantees */}
-            <div style={{ borderTop: "1.5px solid var(--border-color)", paddingTop: "var(--fs-xl, 24px)", marginBottom: "32px" }}>
-              <h4 style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-primary)", margin: "0 0 12px 0" }}>Hub Guarantees</h4>
-              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "var(--text-secondary)" }}>
-                  <FaShieldAlt size={14} style={{ color: "var(--success)" }} /> Background verified & certified professional
+              <div>
+                <div style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-main)" }}>
+                  Standard Visit Rate
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "var(--text-secondary)" }}>
-                  <FaMagic size={14} style={{ color: "var(--primary)" }} /> Equipped with modern, sanitized equipment
+                <div style={{ fontSize: "11.5px", color: "var(--text-muted)", fontWeight: 500 }}>
+                  Transparent upfront pricing
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "var(--text-secondary)" }}>
-                  <FaClock size={14} style={{ color: "var(--warning)" }} /> On-time service arrival guarantee
-                </div>
+              </div>
+              <div style={{ textAlign: "right", flexShrink: 0 }}>
+                <span style={{ fontSize: "24px", fontWeight: 800, color: "var(--primary)", letterSpacing: "-0.02em" }}>
+                  ₹{formattedPrice}
+                </span>
+                <span style={{ fontSize: "12.5px", color: "var(--text-muted)", fontWeight: 500, marginLeft: "3px" }}>
+                  / visit
+                </span>
               </div>
             </div>
 
-            {/* Booking action button */}
-            {sessionStorage.getItem("userId") && sessionStorage.getItem("userRole") === "user" ? (
-              <button
-                onClick={handleInitiateBooking}
-                style={{
-                  width: "100%",
-                  padding: "16px",
-                  background: "var(--primary-grad)",
-                  color: "white",
-                  border: "none",
-                  borderRadius: "14px",
-                  fontWeight: 700,
-                  fontSize: "16px",
-                  cursor: "pointer",
-                  transition: "all 0.2s",
-                  boxShadow: "0 4px 14px rgba(49, 82, 91, 0.25)"
-                }}
-              >
-                Proceed to Booking & Scheduling →
-              </button>
-            ) : (
-              <button
-                onClick={handleInitiateBooking}
-                className="btn-secondary"
-                style={{
-                  width: "100%",
-                  padding: "16px",
-                  borderRadius: "14px",
-                  fontWeight: 700,
-                  fontSize: "16px",
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: "8px",
-                  boxSizing: "border-box"
-                }}
-              >
-                <FaLock size={14} /> Login to Book & Schedule
-              </button>
-            )}
+            {/* Guarantees */}
+            <div style={{ borderTop: "1px solid var(--border-color)", paddingTop: "18px", marginBottom: "22px" }}>
+              <div style={{ fontSize: "11.5px", fontWeight: 700, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "12px" }}>
+                Workzy Guarantees
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                {guarantees.map((g) => (
+                  <div key={g.text} style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13.5px", color: "var(--text-secondary)", fontWeight: 500 }}>
+                    <span style={{ width: "26px", height: "26px", borderRadius: "8px", background: "var(--bg-subtle)", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+                      {g.icon}
+                    </span>
+                    <span>{g.text}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Primary CTA */}
+            <button
+              type="button"
+              onClick={handleInitiateBooking}
+              style={{
+                width: "100%",
+                height: "46px",
+                borderRadius: "12px",
+                border: "none",
+                background: "var(--primary)",
+                color: "var(--text-inverse)",
+                fontSize: "14.5px",
+                fontWeight: 700,
+                cursor: "pointer",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "8px",
+                boxShadow: "none",
+                transition: "filter 0.15s ease",
+                fontFamily: "var(--font-sans)",
+              }}
+            >
+              {isCustomer ? (
+                <>Proceed to Booking <FaArrowRight size={12} /></>
+              ) : (
+                <><FaLock size={12} /> Login to Book & Schedule</>
+              )}
+            </button>
           </div>
         </div>
       </div>

@@ -1,5 +1,14 @@
 import mongoose from "mongoose";
 
+const ACTIVE_SLOT_STATUSES = [
+  "Pending",
+  "Upcoming",
+  "Accepted",
+  "On the Way",
+  "Started",
+  "Cancellation Pending",
+];
+
 const bookingSchema = new mongoose.Schema({
   customer_id: { type: String, required: true },
   customer_name: { type: String, default: "Active Client" },
@@ -15,13 +24,41 @@ const bookingSchema = new mongoose.Schema({
   status: { type: String, default: "Upcoming" },
   cancelReason: { type: String },
   rejectReason: { type: String },
-  rescheduleCount: { type: Number, default: 0 }
+  declineReason: { type: String },
+  rescheduleCount: { type: Number, default: 0 },
+  // Optional fields for atomic financial safety & timezone-exact scheduling (legacy docs unaffected)
+  scheduledAt: { type: Date },
+  acceptedAt: { type: Date },
+  startedAt: { type: Date },
+  completedAt: { type: Date },
+  slotKey: { type: String },
+  paymentStatus: { type: String },
+  paymentMethod: { type: String },
+  refunded: { type: Boolean, default: false },
+  refundedAt: { type: Date },
+  refundProcessedBy: { type: String },
+  escrowReleased: { type: Boolean, default: false },
+  escrowReleasedAt: { type: Date },
+  escrowReleasedBy: { type: String },
+  idempotencyKey: { type: String },
 }, { timestamps: true });
 
 bookingSchema.index({ customer_id: 1 });
 bookingSchema.index({ worker_id: 1 });
-bookingSchema.index({ status: 1, createdAt: 1 }); // For efficient timeout background job queries
-bookingSchema.index({ worker_id: 1, date: 1, time: 1, status: 1 }); // For double-booking conflict checks
+bookingSchema.index({ status: 1, createdAt: 1 });
+bookingSchema.index({ status: 1, startedAt: 1, updatedAt: 1 });
+bookingSchema.index({ worker_id: 1, date: 1, time: 1, status: 1 });
+bookingSchema.index(
+  { worker_id: 1, slotKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      slotKey: { $type: "string" },
+      status: { $in: ACTIVE_SLOT_STATUSES },
+    },
+  }
+);
+bookingSchema.index({ idempotencyKey: 1 }, { unique: true, sparse: true });
 
 const Booking = mongoose.model("Booking", bookingSchema);
 export default Booking;

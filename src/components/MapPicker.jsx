@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { FaSearch, FaMapMarkerAlt } from "react-icons/fa";
 import L from "leaflet";
 
 import {
@@ -562,7 +563,7 @@ function MapPicker({ onLocationChange, onCoordsChange }) {
 
               backgroundColor: "var(--bg-card-hover, #ffffff)",
 
-              color: "var(--text-main, var(--text-main))",
+              color: "var(--text-main)",
 
               fontSize: "13.5px",
 
@@ -614,7 +615,7 @@ function MapPicker({ onLocationChange, onCoordsChange }) {
 
         >
 
-          {isSearching ? "Searching..." : "Search 🔍"}
+          {isSearching ? "Searching..." : <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>Search <FaSearch size={12} /></span>}
 
         </button>
 
@@ -656,7 +657,7 @@ function MapPicker({ onLocationChange, onCoordsChange }) {
 
         >
 
-          Auto Detect 📍
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>Auto Detect <FaMapMarkerAlt size={12} /></span>
 
         </button>
 
@@ -684,7 +685,7 @@ function MapPicker({ onLocationChange, onCoordsChange }) {
 
         fontSize: "12.5px",
 
-        color: "var(--text-main, var(--text-main))",
+        color: "var(--text-main)",
 
         fontWeight: 500
 
@@ -692,7 +693,7 @@ function MapPicker({ onLocationChange, onCoordsChange }) {
 
         <div style={{ display: "flex", alignItems: "center", gap: "6px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
 
-          <span style={{ color: "#16a34a", fontWeight: "bold" }}>📍 Selected:</span>
+          <span style={{ color: "#16a34a", fontWeight: "bold", display: "inline-flex", alignItems: "center", gap: "4px" }}><FaMapMarkerAlt size={12} /> Selected:</span>
 
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
 
@@ -712,7 +713,7 @@ function MapPicker({ onLocationChange, onCoordsChange }) {
 
         style={{
 
-          borderRadius: "var(--fs-xs, 12px)",
+          borderRadius: "12px",
 
           overflow: "hidden",
 

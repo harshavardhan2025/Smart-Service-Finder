@@ -1,15 +1,26 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../utils/apiClient";
 import BookingFeedback from "../components/BookingFeedback";
-import { getWalletBalance, deductFromWallet, syncWalletFromServer } from "../utils/wallet";
+import { FaRocket, FaCalendarAlt, FaClock, FaMapMarkerAlt, FaTag, FaReceipt, FaStar, FaMoneyBillWave } from "react-icons/fa";
+import { ServiceIcon } from "../components/OfficialIcon";
+import { getWalletBalance, setWalletBalance, syncWalletFromServer } from "../utils/wallet";
+import {
+  getLocalYMD,
+  parsePrice,
+  safeJsonParse,
+  isOfferOrPlanActiveLocal,
+  ACTIVE_BOOKING_STATUSES,
+  getAuthHeaders,
+} from "../utils/common";
 
 function BookingPage() {
-  // ponytail: native date input uses YYYY-MM-DD string directly
-  const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
+  const todayStr = () => getLocalYMD();
   const [date, setDate] = useState(todayStr());
-  const [selectedSlot, setSelectedSlot] = useState("Instant (10-20 mins)");
+  const [selectedSlot, setSelectedSlot] = useState("");
   const [isEmergency, setIsEmergency] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submitLockRef = useRef(false);
   const [paymentMethod, setPaymentMethod] = useState("Wallet");
   const [walletBal, setWalletBal] = useState(getWalletBalance());
   const [dispatchAddress, setDispatchAddress] = useState("");
@@ -54,25 +65,16 @@ function BookingPage() {
        return;
     }
 
-    // 🏦 Dynamic Baseline Initialization: Query live cloud ledger to ascertain true balance flawlessy!
+    // 🏦 Dynamic Baseline Initialization: authoritative server wallet balance
     const initWallet = async () => {
-       try {
-          const bal = await syncWalletFromServer();
-          if (bal !== undefined && !isNaN(bal)) {
-             setWalletBal(bal);
-             return;
-          }
-          const r = await fetch(`/api/transactions?user=${encodeURIComponent(currentUsr)}`);
-          if (r.ok) {
-             const data = await r.json();
-             const userSpecific = data.filter(t => t.customer === currentUsr);
-             const calculated = userSpecific.reduce((acc, t) => {
-                const isAdd = t.status === "Refunded" || t.status === "Added" || t.method === "Cashback" || t.method === "Reward" || t.method === "Wallet Topup";
-                return isAdd ? acc + t.amount : acc - t.amount;
-             }, 1000);
-             setWalletBal(calculated);
-          }
-       } catch(e) { setWalletBal(getWalletBalance()); }
+      try {
+        const bal = await syncWalletFromServer();
+        if (typeof bal === "number" && Number.isFinite(bal)) {
+          setWalletBal(bal);
+        }
+      } catch {
+        setWalletBal(getWalletBalance());
+      }
     };
     initWallet();
 
@@ -84,42 +86,46 @@ function BookingPage() {
     } else if (storedCity) {
        setDispatchAddress(`Downtown Area, ${storedCity}`);
     } else {
-       setDispatchAddress("Standard Client Address, Rajahmundry");
+       setDispatchAddress("Standard Client Address, Kakinada");
     }
   }, [navigate]);
 
-  // Load the currently selected worker dynamically from localStorage
-  // NOTE: Must be defined before the useEffect that references it
-  const selectedWorker = JSON.parse(localStorage.getItem("selected_worker")) || {
-    name: "Dr. Priya Sen",
-    service: "Doctors & Medical",
-    rating: 4.8,
-    distance: "1.5 KM",
-    city: "Bangalore",
-    price: 599
+  const selectedWorker = safeJsonParse(localStorage.getItem("selected_worker"), null) || {
+    name: "Service Professional",
+    service: "General Service",
+    rating: 4.5,
+    distance: "0 KM",
+    city: "Kakinada",
+    price: 350
   };
 
-  // 🛡️ Authoritative Live Collision Check: Fetch worker's dynamic calendar
+  // 🛡️ Authoritative Live Collision Check: sanitized availability endpoint (refreshes when date changes)
+  const workerScheduleId = selectedWorker._id || selectedWorker.mongoId || "";
   useEffect(() => {
-     const loadSchedule = async () => {
-        try {
-           const id = selectedWorker._id || selectedWorker.mongoId;
-           if (!id) return;
-           const r = await fetch(`/api/bookings?worker_id=${id}`);
-           const data = await r.json();
-           if (Array.isArray(data)) setBusyBookings(data);
-        } catch(e) { console.error("Collision engine load fail."); }
-     };
-     loadSchedule();
-     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    if (!workerScheduleId) return;
+    let cancelled = false;
+    const loadSchedule = async () => {
+      try {
+        const r = await fetch(`/api/bookings/availability?worker_id=${encodeURIComponent(workerScheduleId)}&date=${encodeURIComponent(date)}`);
+        if (!r.ok) return;
+        const data = await r.json();
+        if (!cancelled && Array.isArray(data)) setBusyBookings(data);
+      } catch (e) {
+        console.error("Collision engine load fail.");
+      }
+    };
+    loadSchedule();
+    return () => { cancelled = true; };
+  }, [workerScheduleId, date]);
 
-  // Parse distance from selected worker safely
+  // Parse distance safely (avoids NaN KM on legacy null/string distances)
   let distanceVal = 0;
-  if (selectedWorker.distanceKm !== undefined) {
-    distanceVal = parseFloat(selectedWorker.distanceKm);
+  if (selectedWorker.distanceKm !== undefined && selectedWorker.distanceKm !== null) {
+    const parsedD = Number.parseFloat(selectedWorker.distanceKm);
+    if (Number.isFinite(parsedD) && parsedD >= 0) distanceVal = parsedD;
   } else if (selectedWorker.distance) {
-    distanceVal = parseFloat(selectedWorker.distance);
+    const parsedD = Number.parseFloat(selectedWorker.distance);
+    if (Number.isFinite(parsedD) && parsedD >= 0) distanceVal = parsedD;
   }
 
   let distanceFee = 0;
@@ -153,32 +159,42 @@ function BookingPage() {
     fetchOffers();
   }, []);
 
-  const basePrice = selectedWorker.price || (selectedWorker.service.includes("Carpentry") ? 399 : selectedWorker.service.includes("Plumbing") ? 299 : selectedWorker.service.includes("Doctors") ? 599 : 349);
+  const workerServiceStr = String(selectedWorker.service || "");
+  const fallbackBase = workerServiceStr.includes("Carpentry") ? 399 : workerServiceStr.includes("Plumbing") ? 299 : workerServiceStr.includes("Doctors") ? 599 : 349;
+  const basePrice = parsePrice(selectedWorker.price, fallbackBase) || fallbackBase;
   const rawSubTotal = customPrice !== null ? customPrice : (basePrice + distanceFee + (isEmergency ? 150 : 0));
 
-  let planDiscount = 0;
-  if (userPlans.length > 0) {
-    planDiscount = basePrice;
-  }
+  // Mirror server logic: only count genuinely Active, non-expired subscriptions
+  const hasActiveSub = Array.isArray(userPlans) && userPlans.some((sub) => {
+    if (!sub || typeof sub !== "object") return false;
+    if (String(sub.status || "").toLowerCase() !== "active") return false;
+    if (!sub.expiryDate) return true;
+    const exp = new Date(sub.expiryDate);
+    return !Number.isNaN(exp.getTime()) && exp.getTime() > Date.now();
+  });
+  const planDiscount = hasActiveSub ? basePrice : 0;
+  const payableAfterPlan = Math.max(0, rawSubTotal - planDiscount);
 
   let discountVal = 0;
   if (appliedOffer) {
-    const rawDisc = appliedOffer.discount || "";
-    if (rawDisc.includes("%")) {
-      const pct = parseFloat(rawDisc) || 0;
-      discountVal = Math.round((rawSubTotal * pct) / 100);
+    const rawDisc = String(appliedOffer.discount || "");
+    const pctMatch = rawDisc.match(/(\d+(?:\.\d+)?)\s*%/);
+    if (pctMatch) {
+      const pct = Number(pctMatch[1]) || 0;
+      discountVal = Math.round((payableAfterPlan * pct) / 100);
+      if (appliedOffer.maxDiscount && Number(appliedOffer.maxDiscount) > 0) {
+        discountVal = Math.min(discountVal, Number(appliedOffer.maxDiscount));
+      }
     } else {
-      const val = parseFloat(rawDisc.replace(/[^0-9.]/g, '')) || 0;
-      discountVal = Math.round(val);
+      const rsMatch = rawDisc.match(/(?:₹|rs\.?|inr)\s*(\d+(?:,\d{3})*(?:\.\d+)?)/i) || rawDisc.match(/(\d+(?:,\d{3})*(?:\.\d+)?)/);
+      discountVal = Math.round(parsePrice(rsMatch ? rsMatch[1] : 0, 0));
     }
-    if (discountVal >= rawSubTotal) {
-      discountVal = Math.max(0, rawSubTotal - 1);
-    }
+    discountVal = Math.min(discountVal, payableAfterPlan);
   }
 
-  const calculatedPrice = Math.max(0, rawSubTotal - discountVal - planDiscount);
+  const calculatedPrice = Math.max(0, payableAfterPlan - discountVal);
 
-  const handleApplyCoupon = (codeToApply) => {
+  const handleApplyCoupon = async (codeToApply) => {
     const code = (codeToApply || couponInput).trim().toUpperCase();
     if (!code) {
       setCouponStatus({ type: "error", message: "Please enter or select a promo code!" });
@@ -187,61 +203,48 @@ function BookingPage() {
 
     setCouponStatus(null);
 
-    let offerObj = availableOffers.find(o => o.code && o.code.toUpperCase().trim() === code);
-
-    // Fallback default offers if database offers list is empty
-    if (!offerObj) {
-      const fallbacks = [
-        { code: "WELCOME100", discount: "₹100 OFF", desc: "Flat ₹100 Instant Discount on any booking", minPrice: 200 },
-        { code: "WORKZY20", discount: "20% OFF", desc: "Get 20% OFF on home & expert services", minPrice: 300 },
-        { code: "SUMMER50", discount: "₹50 OFF", desc: "Special ₹50 discount on summer repairs", minPrice: 150 }
-      ];
-      offerObj = fallbacks.find(o => o.code === code);
-    }
-
-    if (!offerObj) {
-      setCouponStatus({ type: "error", message: `Invalid promo code "${code}". Please check and try again.` });
-      return;
-    }
-
-    if (offerObj.minPrice && rawSubTotal < offerObj.minPrice) {
-      setCouponStatus({ 
-        type: "error", 
-        message: `Code "${offerObj.code}" requires a minimum booking subtotal of ₹${offerObj.minPrice}. (Current: ₹${rawSubTotal})` 
+    // Authoritative server-side coupon validation (checks IST start/end/expiry, minPrice, city, service, limitPerUser)
+    try {
+      const res = await fetch("/api/offers/validate", {
+        method: "POST",
+        headers: getAuthHeaders(),
+        body: JSON.stringify({
+          code,
+          subtotal: payableAfterPlan,
+          service: selectedWorker.service || "",
+          city: localStorage.getItem("userCity") || selectedWorker.city || "",
+        }),
       });
-      return;
-    }
-
-    if (offerObj.city && offerObj.city.trim() !== "" && offerObj.city.toLowerCase() !== "all") {
-      const uCity = (localStorage.getItem("userCity") || selectedWorker.city || "").toLowerCase().trim();
-      const oCities = offerObj.city.toLowerCase().split(",").map(c => c.trim());
-      if (uCity && !oCities.some(c => uCity.includes(c) || c.includes(uCity))) {
-        setCouponStatus({
-          type: "error",
-          message: `Code "${offerObj.code}" is valid only for users in ${offerObj.city}.`
-        });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.valid) {
+        setAppliedOffer(null);
+        setCouponStatus({ type: "error", message: data.error || `Promo code "${code}" is invalid or expired.` });
         return;
       }
-    }
-
-    if (offerObj.validServices && offerObj.validServices.trim() !== "" && offerObj.validServices.toLowerCase() !== "all") {
-      const sName = (selectedWorker.service || "").toLowerCase();
-      const validS = offerObj.validServices.toLowerCase().split(",").map(s => s.trim());
-      if (!validS.some(s => sName.includes(s) || s.includes(sName))) {
-        setCouponStatus({
-          type: "error",
-          message: `Code "${offerObj.code}" is valid only for services: ${offerObj.validServices}.`
-        });
+      setAppliedOffer(data.offer || { code: data.code, discount: data.discount });
+      setCouponInput(data.code || code);
+      setCouponStatus({
+        type: "success",
+        message: `Offer "${data.code}" applied! You save ₹${data.discountAmount}.`,
+      });
+    } catch {
+      // Fallback preview check strictly against live active DB offers (never obsolete hardcoded codes!)
+      const offerObj = availableOffers.find(
+        (o) => o && o.code && o.code.toUpperCase().trim() === code && isOfferOrPlanActiveLocal(o)
+      );
+      if (!offerObj) {
+        setCouponStatus({ type: "error", message: `Promo code "${code}" is invalid or expired.` });
         return;
       }
+      const minP = parsePrice(offerObj.minPrice, 0);
+      if (minP > 0 && payableAfterPlan < minP) {
+        setCouponStatus({ type: "error", message: `Minimum order value of ₹${minP} required.` });
+        return;
+      }
+      setAppliedOffer(offerObj);
+      setCouponInput(offerObj.code);
+      setCouponStatus({ type: "success", message: `Offer "${offerObj.code}" applied (${offerObj.discount}).` });
     }
-
-    setAppliedOffer(offerObj);
-    setCouponInput(offerObj.code);
-    setCouponStatus({
-      type: "success",
-      message: `🎉 Offer "${offerObj.code}" Applied! (${offerObj.discount} - ${offerObj.desc || "Discount activated"})`
-    });
   };
 
   const handleRemoveCoupon = () => {
@@ -260,140 +263,126 @@ function BookingPage() {
     { label: "5 PM", hour: 17 }
   ];
 
-  // date is a YYYY-MM-DD string — compare directly
   const isToday = (d) => d === todayStr();
-  const isSlotPast = (h) => isToday(date) && h <= new Date().getHours();
+  const isSlotPast = (h) => date < todayStr() || (isToday(date) && h <= new Date().getHours());
   const isSlotAlreadyBooked = (hLabel) =>
-    busyBookings.some(b => b.date === date && b.time === hLabel && !["Cancelled", "Rejected", "Completed", "Paid Out"].includes(b.status));
+    busyBookings.some((b) => b.date === date && b.time === hLabel && ACTIVE_BOOKING_STATUSES.includes(b.status));
 
-  // 🚨 COLLISION GUARD B: Determine if Instant Booking should be hard-locked due to immediate conflicts
   const isBusyForInstant = () => {
-     const today = todayStr();
-     const currentHour = new Date().getHours();
-     
-     const activeToday = busyBookings.filter(b => b.date === today && !["Cancelled", "Rejected", "Completed", "Paid Out"].includes(b.status));
-     if (activeToday.some(b => b.time && b.time.includes("Instant"))) return true; // Active instant job!
-
-     return activeToday.some(b => {
-        const sMatch = timeSlots.find(ts => ts.label === b.time);
-        if (!sMatch) return false;
-        // Prevent instant booking if an actual pre-booked slot is happening in the next 2 hours!
-        return sMatch.hour >= currentHour && sMatch.hour <= currentHour + 2;
-     });
+    const today = todayStr();
+    const currentHour = new Date().getHours();
+    const activeToday = busyBookings.filter((b) => b.date === today && ACTIVE_BOOKING_STATUSES.includes(b.status));
+    if (activeToday.some((b) => b.time && /instant|emergency/i.test(b.time))) return true;
+    return activeToday.some((b) => {
+      const sMatch = timeSlots.find((ts) => ts.label === b.time);
+      if (!sMatch) return false;
+      return sMatch.hour >= currentHour && sMatch.hour <= currentHour + 2;
+    });
   };
 
-  const handleQuickWalletTopup = async () => {
-    const input = prompt(
-      `⚡ Workzy Secure Wallet Instant Top-Up\n\nYour Current Balance: ₹${walletBal}\nRequired Total: ₹${calculatedPrice}\n\nEnter amount in INR to add to your wallet:`
-    );
-    if (input === null) return;
-    const amount = parseFloat(input);
-    if (isNaN(amount) || amount <= 0) {
-      alert("❌ Invalid Amount! Please enter a positive number.");
-      return;
-    }
-    
-    try {
-      const resp = await fetch("/api/transactions", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          customer: sessionStorage.getItem("userName") || "Verified Client",
-          worker: "Wallet System",
-          service: "Wallet Topup",
-          amount: amount,
-          status: "Added",
-          method: "Wallet Topup"
-        })
-      });
-      
-      if (resp.ok) {
-        setWalletBal(prev => prev + amount);
-        alert(`✅ ₹${amount} successfully added to your secure wallet balance!`);
-      } else {
-        alert("❌ Wallet top-up failed. Please try again.");
-      }
-    } catch (err) {
-      console.error(err);
-      alert("❌ Network Error: Unable to top up wallet.");
-    }
+  const handleQuickWalletTopup = () => {
+    alert("Direct wallet top-ups require verified payment gateway confirmation. Please contact Admin Support to add wallet balance securely.");
   };
 
   const handlePayNow = async () => {
-    // Validate a time slot is selected before proceeding
+    if (submitLockRef.current || isSubmitting) return;
     if (!selectedSlot) {
       setFailureMessage("Please select a time slot before booking.");
       setShowFailureOverlay(true);
       return;
     }
 
+    const isInstantChoice = /instant|emergency/i.test(selectedSlot);
+    if (isInstantChoice) {
+      if (isBusyForInstant()) {
+        setFailureMessage("This professional is currently busy for Instant dispatch. Please select a later scheduled slot.");
+        setShowFailureOverlay(true);
+        return;
+      }
+    } else {
+      if (date < todayStr()) {
+        setFailureMessage("Cannot book a date in the past. Please choose today or an upcoming date.");
+        setShowFailureOverlay(true);
+        return;
+      }
+      const chosenSlotObj = timeSlots.find((ts) => ts.label === selectedSlot);
+      if (chosenSlotObj && isSlotPast(chosenSlotObj.hour)) {
+        setFailureMessage("This time slot has already passed. Please select an upcoming time slot.");
+        setShowFailureOverlay(true);
+        return;
+      }
+      if (isSlotAlreadyBooked(selectedSlot)) {
+        setFailureMessage("This slot is already booked. Please choose another time slot.");
+        setShowFailureOverlay(true);
+        return;
+      }
+    }
+
     const customerId = sessionStorage.getItem("userId");
-    const customerName = sessionStorage.getItem("userName") || "Verified Client";
-    
     if (!customerId) {
-       setFailureMessage("Authentication session has expired. Please login again.");
-       setShowFailureOverlay(true);
-       return;
+      setFailureMessage("Authentication session has expired. Please login again.");
+      setShowFailureOverlay(true);
+      return;
     }
 
     const workerDbId = selectedWorker._id || selectedWorker.mongoId;
     if (!workerDbId) {
-       setFailureMessage("Critical worker identity data missing. Please go back, refresh, and re-select your service expert.");
-       setShowFailureOverlay(true);
-       return;
+      setFailureMessage("Worker identity data missing. Please go back and re-select your service expert.");
+      setShowFailureOverlay(true);
+      return;
     }
 
+    if (paymentMethod !== "Wallet") {
+      setFailureMessage("Direct online UPI/Card verification is not enabled yet. Please pay securely with your Workzy Wallet balance.");
+      setShowFailureOverlay(true);
+      return;
+    }
+
+    submitLockRef.current = true;
+    setIsSubmitting(true);
+    const idempotencyKey = `bk-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
     try {
-      // 🌐 AUTHORITATIVE MASTER COMMITMENT TO CLOUD BACKEND!
-      // 🌐 AUTHORITATIVE MASTER COMMITMENT TO CLOUD BACKEND via HIGH-QUALITY GATEWAY!
-      const { error: bookErr } = await api.post("/bookings", {
-         customer_id: customerId,
-         customer_name: customerName,
-         worker_id: workerDbId,
-         date: date,
-         time: selectedSlot,
-         service: selectedWorker.service,
-         price: calculatedPrice,
-         originalPrice: rawSubTotal,
-         couponCode: appliedOffer ? appliedOffer.code : "",
-         discountAmount: discountVal,
-         address: dispatchAddress || "Standard Client Address, Rajahmundry",
-         status: "Pending"
-      });
-      
+      // Server computes authoritative price, applies active DB subscription & coupon, checks slot, and debits wallet atomically!
+      const { data: resp, error: bookErr } = await api.post(
+        "/bookings",
+        {
+          worker_id: workerDbId,
+          date,
+          time: selectedSlot,
+          isEmergency: isEmergency || isInstantChoice,
+          address: dispatchAddress || "Standard Client Address, Kakinada",
+          couponCode: appliedOffer ? appliedOffer.code : "",
+          paymentMethod: "Wallet",
+          userLat: Number.isFinite(Number(selectedWorker.userLat)) ? Number(selectedWorker.userLat) : undefined,
+          userLng: Number.isFinite(Number(selectedWorker.userLng)) ? Number(selectedWorker.userLng) : undefined,
+        },
+        { headers: { "Idempotency-Key": idempotencyKey } }
+      );
+
       if (bookErr) throw new Error(bookErr);
 
-      if (paymentMethod === "Wallet") {
-        const deductRes = await deductFromWallet(calculatedPrice, `Booking: ${selectedWorker.service}`, "Wallet");
-        if (!deductRes.success) {
-           throw new Error(deductRes.error);
-        }
-        setWalletBal(deductRes.balance);
+      if (typeof resp?.walletBalance === "number" && Number.isFinite(resp.walletBalance)) {
+        setWalletBalance(resp.walletBalance);
+        setWalletBal(resp.walletBalance);
       } else {
-        await fetch("/api/transactions", {
-           method: "POST",
-           headers: { "Content-Type": "application/json" },
-           body: JSON.stringify({
-              customer: sessionStorage.getItem("userName") || "Verified Client",
-              worker: selectedWorker.name,
-              service: selectedWorker.service,
-              amount: calculatedPrice,
-              status: "Paid",
-              method: paymentMethod
-           })
-        });
+        const fresh = await syncWalletFromServer();
+        setWalletBal(fresh);
       }
 
       setBookingDetails({
-         service: selectedWorker.service,
-         date: date,
-         time: selectedSlot,
-         price: calculatedPrice
+        service: resp?.booking?.service || selectedWorker.service,
+        date: resp?.booking?.date || date,
+        time: resp?.booking?.time || selectedSlot,
+        price: resp?.booking?.price ?? calculatedPrice,
       });
       setShowSuccessOverlay(true);
-    } catch(err) {
-       setFailureMessage(err.message || "Booking failed. Please try again.");
-       setShowFailureOverlay(true);
+    } catch (err) {
+      setFailureMessage(err.message || "Booking failed. Please try again.");
+      setShowFailureOverlay(true);
+    } finally {
+      submitLockRef.current = false;
+      setIsSubmitting(false);
     }
   };
 
@@ -403,10 +392,10 @@ function BookingPage() {
     <div className="booking-page-container" style={{ 
       minHeight: "100vh", 
       background: "var(--bg-main)", 
-      padding: "32px 20px 60px 20px", 
+      padding: "28px clamp(16px, 2.5vw, 36px) 60px clamp(16px, 2.5vw, 36px)", 
       fontFamily: "'Inter', sans-serif" 
     }}>
-      <div style={{ maxWidth: 720, margin: "0 auto" }}>
+      <div style={{ width: "100%", maxWidth: "740px", margin: "0 auto" }}>
 
         {/* Step Progress Bar */}
         <div className="step-bar" style={{ marginBottom: 28 }}>
@@ -429,15 +418,11 @@ function BookingPage() {
         {/* Booking Confirmation Banner */}
         <div className="booking-confirm-banner">
           <div className="worker-avatar">
-            {selectedWorker.service?.includes("Plumb") ? "🔧" :
-             selectedWorker.service?.includes("Electric") ? "⚡" :
-             selectedWorker.service?.includes("Doctor") ? "🩺" :
-             selectedWorker.service?.includes("Cleaning") ? "🧹" :
-             selectedWorker.service?.includes("AC") ? "❄️" : "🛠️"}
+            <ServiceIcon name={selectedWorker.service} size={26} />
           </div>
           <div style={{ flex: 1 }}>
             <h3>Booking {selectedWorker.service} with {selectedWorker.name}</h3>
-            <p>📍 {selectedWorker.city} • ⭐ {selectedWorker.rating} rated • 💰 Base: ₹{selectedWorker.price || basePrice}</p>
+            <p style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}><span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaMapMarkerAlt size={11} /> {selectedWorker.city}</span> • <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaStar size={11} style={{ color: "var(--accent)" }} /> {selectedWorker.rating} rated</span> • <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaMoneyBillWave size={11} /> Base: ₹{Number(selectedWorker.price || basePrice || 0).toLocaleString("en-IN")}</span></p>
           </div>
           <button onClick={() => navigate(-1)} style={{ padding: "8px 16px", borderRadius: 10, backgroundColor: "var(--bg-card-hover)", border: "1.5px solid var(--border-color)", fontWeight: 700, fontSize: 13, cursor: "pointer" }}>
             ← Change
@@ -451,7 +436,7 @@ function BookingPage() {
           <div 
             onClick={() => {
               if (isBusyForInstant() && !isEmergency) {
-                 alert(`⚠️ Worker Busy Now!\n\n${selectedWorker.name} is currently handling a priority task or scheduled booking. Instant arrival is blocked until they clear their backlog!`);
+                 alert(`Worker Busy Now!\n\n${selectedWorker.name} is currently handling a priority task or scheduled booking. Instant arrival is blocked until they clear their backlog!`);
                  return;
               }
               const nextEmergencyState = !isEmergency;
@@ -486,7 +471,7 @@ function BookingPage() {
                   alignItems: "center", 
                   gap: "8px" 
                 }}>
-                  <span>🚀</span> Rush & Emergency Arrival
+                  <FaRocket size={15} style={{ color: "var(--danger)" }} /> Rush & Emergency Arrival
                 </h3>
                 <p style={{ 
                   margin: "4px 0 0 0", 
@@ -495,7 +480,7 @@ function BookingPage() {
                   lineHeight: "1.5" 
                 }}>
                   {isBusyForInstant() && !isEmergency 
-                     ? <strong style={{ color: "var(--danger)" }}>⚠️ Worker is Currently Busy / In Another Job!</strong>
+                     ? <strong style={{ color: "var(--danger)" }}>Worker is Currently Busy / In Another Job</strong>
                      : <span>Bypass standard queues! Get arrival within <strong>10-20 Minutes</strong> (+₹150)</span>
                   }
                 </p>
@@ -523,7 +508,7 @@ function BookingPage() {
             border: "1.5px solid var(--border-color)"
           }}>
             <h3 style={{ margin: "0 0 18px", color: "var(--text-main)", fontSize: 17, fontWeight: 800, display: "flex", alignItems: "center", gap: 8 }}>
-              📅 1. Choose Service Date & Time Window
+              <FaCalendarAlt size={14} style={{ color: "var(--primary)", marginRight: 6, verticalAlign: "-2px" }} /> 1. Choose Service Date & Time Window
             </h3>
 
             {/* ponytail: browser has one — replaced react-calendar with native input */}
@@ -538,7 +523,7 @@ function BookingPage() {
 
             <div style={{ marginTop: 22 }}>
               <label style={{ fontSize: 13.5, fontWeight: 700, color: "var(--text-secondary)", display: "block", marginBottom: 12 }}>
-                🕒 Select Available Window for {date}:
+                <FaClock size={13} style={{ color: "var(--primary)", marginRight: 6, verticalAlign: "-2px" }} /> Select Available Window for {date}:
               </label>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(100px, 1fr))", gap: 12 }}>
                 {timeSlots.map(slot => {
@@ -581,7 +566,7 @@ function BookingPage() {
             border: "1.5px solid var(--border-color)"
           }}>
             <h3 style={{ margin: "0 0 18px", color: "var(--text-main)", fontSize: 17, fontWeight: 800, borderBottom: "1.5px solid var(--border-color)", paddingBottom: 12 }}>
-              📍 2. Dispatch Address & Payment Gateway
+              <FaMapMarkerAlt size={14} style={{ color: "var(--primary)", marginRight: 6, verticalAlign: "-2px" }} /> 2. Dispatch Address & Payment Gateway
             </h3>
             
             {/* 📍 DYNAMIC ADDRESS SELECTOR FOR PRECISE ARRIVAL */}
@@ -622,10 +607,10 @@ function BookingPage() {
                   color: "var(--text-main)",
                   cursor: "pointer"
                 }}>
-                <option value="Card">💳 Credit / Debit Card</option>
-                <option value="Wallet">💼 Secure Wallet</option>
-                <option value="UPI">📱 Google Pay / UPI</option>
-                <option value="Net Banking">🏦 Net Banking</option>
+                <option value="Card">Credit / Debit Card</option>
+                <option value="Wallet">Secure Wallet</option>
+                <option value="UPI">Google Pay / UPI</option>
+                <option value="Net Banking">Net Banking</option>
               </select>
               {paymentMethod === "Wallet" && (
                 <div style={{ marginTop: 8, fontSize: 13.5, fontWeight: 600, color: walletBal >= calculatedPrice ? "#22c55e" : "#f87171" }}>
@@ -647,8 +632,8 @@ function BookingPage() {
                 alignItems: "center",
                 textAlign: "center"
               }}>
-                <span style={{ fontSize: "14px", fontWeight: 700, color: "#991b1b" }}>
-                  ⚠️ Insufficient Wallet Balance! (Shortage: ₹{calculatedPrice - walletBal})
+                <span style={{ fontSize: "14px", fontWeight: 700, color: "var(--text-danger)" }}>
+                  Insufficient Wallet Balance! (Shortage: ₹{calculatedPrice - walletBal})
                 </span>
                 <button
                   onClick={handleQuickWalletTopup}
@@ -667,7 +652,7 @@ function BookingPage() {
                     gap: "6px"
                   }}
                 >
-                  ⚡ Add Money / Top Up Wallet
+                  Add Money / Top Up Wallet
                 </button>
               </div>
             )}
@@ -682,7 +667,7 @@ function BookingPage() {
             border: "1.5px solid var(--border-color)"
           }}>
             <h3 style={{ margin: "0 0 16px", color: "var(--text-main)", fontSize: 17, fontWeight: 800, display: "flex", alignItems: "center", gap: 8 }}>
-              🏷️ 3. Apply Promo / Offer Code
+              <FaTag size={14} style={{ color: "var(--primary)", marginRight: 6, verticalAlign: "-2px" }} /> 3. Apply Promo / Offer Code
             </h3>
 
             {appliedOffer ? (
@@ -696,8 +681,8 @@ function BookingPage() {
                 alignItems: "center"
               }}>
                 <div>
-                  <span style={{ fontSize: 14.5, fontWeight: 800, color: "#059669", display: "block" }}>
-                    🎉 Code "{appliedOffer.code}" Active ({appliedOffer.discount})
+                  <span style={{ fontSize: 14.5, fontWeight: 800, color: "var(--text-success)", display: "block" }}>
+                    Code "{appliedOffer.code}" Active ({appliedOffer.discount})
                   </span>
                   <span style={{ fontSize: 12.5, color: "var(--text-secondary)" }}>
                     {appliedOffer.desc || "Discount applied to subtotal"}
@@ -716,7 +701,7 @@ function BookingPage() {
                     cursor: "pointer"
                   }}
                 >
-                  Remove ✕
+                  Remove
                 </button>
               </div>
             ) : (
@@ -775,7 +760,7 @@ function BookingPage() {
                         }}
                         style={{
                           backgroundColor: "rgba(2, 132, 199, 0.1)",
-                          color: "#0284c7",
+                          color: "var(--text-info)",
                           border: "1px dashed rgba(2, 132, 199, 0.4)",
                           borderRadius: 20,
                           padding: "5px 12px",
@@ -786,7 +771,7 @@ function BookingPage() {
                         }}
                         title={off.desc}
                       >
-                        ⚡ {off.code} ({off.discount})
+                        {off.code} ({off.discount})
                       </button>
                     ))}
                   </div>
@@ -823,8 +808,8 @@ function BookingPage() {
               }}
             >
               <div>
-                <h3 style={{ margin: "0 0 6px 0", color: "#059669", fontSize: 17, fontWeight: 800, display: "flex", alignItems: "center", gap: 8 }}>
-                  👑 Want this worker's visit for FREE?
+                <h3 style={{ margin: "0 0 6px 0", color: "var(--text-success)", fontSize: 17, fontWeight: 800, display: "flex", alignItems: "center", gap: 8 }}>
+                  Want this worker's visit for FREE?
                 </h3>
                 <p style={{ margin: 0, fontSize: "14px", color: "var(--text-secondary)", fontWeight: 500, lineHeight: 1.4 }}>
                   Subscribe to a premium service plan today and unlock free service visits with 0% platform fees!
@@ -859,7 +844,7 @@ function BookingPage() {
             border: "1.5px solid var(--border-color)"
           }}>
             <h3 style={{ margin: "0 0 18px", color: "var(--text-main)", fontSize: 18, fontWeight: 800, borderBottom: "1.5px solid var(--border-color)", paddingBottom: 12 }}>
-              📊 Order Summary & Final Payment
+              <FaReceipt size={14} style={{ color: "var(--primary)", marginRight: 6, verticalAlign: "-2px" }} /> Order Summary & Final Payment
             </h3>
 
             <div style={{ 
@@ -889,14 +874,14 @@ function BookingPage() {
               )}
 
               {appliedOffer && discountVal > 0 && (
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, color: "#16a34a", fontSize: 14, fontWeight: 700 }}>
-                  <span>🏷️ Coupon Discount ({appliedOffer.code})</span>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, color: "var(--text-success)", fontSize: 14, fontWeight: 700 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}><FaTag size={11} /> Coupon Discount ({appliedOffer.code})</span>
                   <span>- ₹{discountVal}</span>
                 </div>
               )}
 
               {userPlans.length > 0 && (
-                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, color: "#0284c7", fontSize: 14, fontWeight: 700 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8, color: "var(--text-info)", fontSize: 14, fontWeight: 700 }}>
                   <span>👑 Premium Plan Benefit (Free Base Visit)</span>
                   <span>- ₹{planDiscount}</span>
                 </div>
@@ -909,39 +894,39 @@ function BookingPage() {
                 <div>
                   {appliedOffer && discountVal > 0 && (
                     <span style={{ textDecoration: "line-through", color: "var(--text-secondary)", fontSize: 14, marginRight: 8 }}>
-                      ₹{rawSubTotal}
+                      ₹{Math.round(Number(rawSubTotal) || 0).toLocaleString("en-IN")}
                     </span>
                   )}
-                  <strong style={{ color: "#059669", fontSize: 24 }}>₹{calculatedPrice}</strong>
+                  <strong style={{ color: "var(--text-success)", fontSize: 24 }}>₹{Math.round(Number(calculatedPrice) || 0).toLocaleString("en-IN")}</strong>
                 </div>
               </div>
               <div style={{ display: "flex", justifyContent: "space-between", color: "var(--text-secondary)", fontSize: 13.5 }}>
                 <span>Scheduled Delivery Window</span>
-                <span style={{ fontWeight: 700, color: "var(--text-main)" }}>{typeof date === 'string' ? new Date(date + 'T00:00:00').toDateString() : new Date(date).toDateString()} — {selectedSlot || "Select slot"}</span>
+                <span style={{ fontWeight: 700, color: "var(--text-main)" }}>{date && !Number.isNaN(new Date(`${date}T00:00:00`).getTime()) ? new Date(`${date}T00:00:00`).toDateString() : "—"} — {selectedSlot || "Select slot"}</span>
               </div>
             </div>
             
             <button 
               onClick={handlePayNow}
-              disabled={!selectedSlot}
+              disabled={!selectedSlot || isSubmitting}
               style={{ 
                 width: "100%",
                 padding: "18px",
-                background: !selectedSlot ? "#94a3b8" : "linear-gradient(135deg, var(--success) 0%, #059669 100%)",
+                background: (!selectedSlot || isSubmitting) ? "#94a3b8" : "linear-gradient(135deg, var(--success) 0%, #059669 100%)",
                 color: "white",
                 border: "none",
                 borderRadius: 16,
                 fontSize: 18,
                 fontWeight: 900,
-                cursor: !selectedSlot ? "not-allowed" : "pointer",
-                boxShadow: !selectedSlot ? "none" : "0 8px 20px rgba(16, 185, 129, 0.35)",
+                cursor: (!selectedSlot || isSubmitting) ? "not-allowed" : "pointer",
+                boxShadow: (!selectedSlot || isSubmitting) ? "none" : "0 8px 20px rgba(16, 185, 129, 0.35)",
                 transition: "all 0.2s ease",
-                opacity: !selectedSlot ? 0.7 : 1
+                opacity: (!selectedSlot || isSubmitting) ? 0.7 : 1
               }}
-              onMouseEnter={(e) => { if (selectedSlot) e.currentTarget.style.transform = "translateY(-1px)"; }}
+              onMouseEnter={(e) => { if (selectedSlot && !isSubmitting) e.currentTarget.style.transform = "translateY(-1px)"; }}
               onMouseLeave={(e) => e.currentTarget.style.transform = "none"}
             >
-              {!selectedSlot ? "⏰ Select a Time Slot First" : "Complete Payment & Book ✅"}
+              {isSubmitting ? "Processing Booking..." : !selectedSlot ? "⏰ Select a Time Slot First" : "Complete Payment & Book ✅"}
             </button>
           </div>
 

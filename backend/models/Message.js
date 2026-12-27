@@ -9,5 +9,7 @@ const messageSchema = new mongoose.Schema({
   timestamp: { type: Date, default: Date.now }
 }, { timestamps: true });
 
+messageSchema.index({ booking_id: 1, createdAt: 1 });
+
 const Message = mongoose.model("Message", messageSchema);
 export default Message;

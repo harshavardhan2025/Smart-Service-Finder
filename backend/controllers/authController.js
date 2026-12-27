@@ -1,38 +1,89 @@
+import crypto from "crypto";
+import mongoose from "mongoose";
 import User from "../models/User.js";
 import Worker from "../models/Worker.js";
-import jwt from "jsonwebtoken";
 import ActivityLog from "../models/ActivityLog.js";
+import connectDB from "../config/db.js";
+import { signAuthToken } from "../config/jwt.js";
 import { getPriceMultiplier } from "../utils/geoUtils.js";
-import mongoose from "mongoose";
+import { escapeRegex, cleanStr } from "../utils/commonUtils.js";
 
-// Helper to wait for DB connection to be fully ready
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function isBlockedStatus(status) {
+  return typeof status === "string" && status.trim().toLowerCase() === "blocked";
+}
+
+function normalizeEmail(email) {
+  if (typeof email !== "string") return "";
+  return email.trim().toLowerCase();
+}
+
+function isValidPhone(phone) {
+  const clean = String(phone).replace(/\D/g, "");
+  return clean.length === 10 && /^[6-9]\d{9}$/.test(clean) ? clean : null;
+}
+
+// Lookup user by exact lowercase email first (fast index path), falling back to case-insensitive for legacy records
+async function findUserByEmail(email, includePassword = false) {
+  const query = { email };
+  const exact = includePassword
+    ? await User.findOne(query).select("+password")
+    : await User.findOne(query);
+  if (exact) return exact;
+
+  const ciQuery = { email: new RegExp(`^${escapeRegex(email)}$`, "i") };
+  return includePassword
+    ? await User.findOne(ciQuery).select("+password")
+    : await User.findOne(ciQuery);
+}
+
+async function findWorkerByEmailOrProfile(user) {
+  const conditions = [];
+  if (user.workerProfileId) {
+    conditions.push({ _id: user.workerProfileId });
+  }
+  if (user.email) {
+    conditions.push({ email: user.email });
+    conditions.push({ email: new RegExp(`^${escapeRegex(user.email)}$`, "i") });
+  }
+  if (conditions.length === 0) return null;
+  return Worker.findOne({ $or: conditions });
+}
+
+// Ensure DB connection directly (instead of blind polling)
 const ensureDbConnection = async () => {
   if (mongoose.connection.readyState === 1) return;
-  console.log("⏳ [DB Connect] Database connection not ready. State:", mongoose.connection.readyState);
-  for (let i = 0; i < 10; i++) {
-    if (mongoose.connection.readyState === 1) return;
-    await new Promise(resolve => setTimeout(resolve, 500));
-  }
+  await connectDB();
 };
 
-// Retry helper for async operations
-const executeWithRetry = async (fn, retries = 3, initialDelay = 500) => {
+// Retry only transient network/topology errors (never duplicate keys, validation, or cast errors)
+const executeWithRetry = async (fn, retries = 3, initialDelay = 300) => {
   let lastError;
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
       return await fn();
     } catch (error) {
       lastError = error;
-      console.warn(`⚠️ [Retry Helper] Operation failed (Attempt ${attempt}/${retries}): ${error.message}`);
-      if (attempt < retries) {
-        const delay = initialDelay * Math.pow(2, attempt - 1);
-        console.log(`⏳ [Retry Helper] Waiting ${delay}ms before retrying...`);
-        await new Promise(resolve => setTimeout(resolve, delay));
-      }
+      const isPermanent =
+        error?.code === 11000 ||
+        error?.name === "ValidationError" ||
+        error?.name === "CastError";
+      if (isPermanent || attempt === retries) throw error;
+      const delay = initialDelay * Math.pow(2, attempt - 1);
+      await new Promise((resolve) => setTimeout(resolve, delay));
     }
   }
   throw lastError;
 };
+
+async function safeLogActivity(payload) {
+  try {
+    await ActivityLog.create(payload);
+  } catch (err) {
+    console.warn("[ActivityLog] Non-blocking write failed:", err.message);
+  }
+}
 
 // Base prices per service category (Tier-2 city baseline)
 const SERVICE_BASE_PRICES = {
@@ -53,249 +104,267 @@ const SERVICE_BASE_PRICES = {
   "Beauty, Salon & Spa": 800,
 };
 
-const generateToken = (id) => {
-  if (!process.env.JWT_SECRET) {
-    console.error("🚨 CRITICAL SYSTEM ERROR: JWT_SECRET environment variable IS NOT CONFIGURED!");
-  }
-  return jwt.sign({ id }, process.env.JWT_SECRET || "TEMPORARY_EMERGENCY_KEY_PLEASE_CONFIGURE_ENV", {
-    expiresIn: "30d",
-  });
-};
+function buildAuthResponse(user, associatedWorker, loginContext, message) {
+  return {
+    success: true,
+    message,
+    loginContext,
+    user: {
+      id: user._id,
+      name: user.name,
+      email: user.email,
+      role: loginContext === "provider" ? "worker" : user.role,
+      actualRole: user.role,
+      city: user.city,
+      phone: user.phone || "",
+      walletBalance: typeof user.walletBalance === "number" && Number.isFinite(user.walletBalance) ? user.walletBalance : 0,
+      isWorker: Boolean(user.isWorker || associatedWorker),
+      workerProfileId: user.workerProfileId || (associatedWorker ? associatedWorker._id : null),
+    },
+    worker: associatedWorker
+      ? {
+          id: associatedWorker._id,
+          name: associatedWorker.name,
+          service: associatedWorker.service,
+          city: associatedWorker.city,
+          price: associatedWorker.price,
+          status: associatedWorker.status,
+        }
+      : null,
+    token: signAuthToken(user._id, user.tokenVersion || 0),
+  };
+}
 
 export const registerUser = async (req, res) => {
   try {
-    let { email, password, name, role, profession, city, phone } = req.body;
-    if (email) email = email.toLowerCase().trim();
+    const email = normalizeEmail(req.body.email);
+    const password = typeof req.body.password === "string" ? req.body.password : "";
+    const name = cleanStr(req.body.name, 120);
+    const rawRole = typeof req.body.role === "string" ? req.body.role.trim().toLowerCase() : "user";
+    const profession = cleanStr(req.body.profession, 80) || "Plumbing";
+    const city = cleanStr(req.body.city, 100) || "Kakinada";
+    const rawPhone = req.body.phone;
 
-    // ✅ Validate role – only 'user', 'worker', or 'admin' allowed
-    const allowedRoles = ['user', 'worker', 'admin'];
-    if (!allowedRoles.includes(role)) {
-      return res.status(400).json({ error: 'Invalid role specified. Allowed roles: user, worker, admin.' });
+    if (!name) {
+      return res.status(400).json({ error: "Name is required." });
     }
-    // Prevent admin creation via public signup unless explicitly allowed (e.g., via env flag)
-    if (role === 'admin' && process.env.ALLOW_ADMIN_SIGNUP !== 'true') {
-      return res.status(403).json({ error: 'Admin account creation is not permitted via public signup.' });
+    if (!email || !EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: "Please enter a valid email address." });
     }
-
-    const userExists = await User.findOne({ email });
-
-    // ── Strict Role Isolation: Block duplicate registrations across roles ──
-    if (userExists) {
-      if (userExists.role === "worker" || userExists.isWorker) {
-        return res.status(400).json({
-          error: "This email is registered as a Service Provider only. You cannot create a Customer account with this email. Please switch to the Service Provider tab to sign in."
-        });
-      } else {
-        return res.status(400).json({
-          error: "An account with this email already exists. Please sign in directly."
-        });
-      }
+    if (password.length < 6 || password.length > 72) {
+      return res.status(400).json({ error: "Password must be between 6 and 72 characters." });
     }
+    if (rawRole === "admin") {
+      return res.status(403).json({ error: "Admin account creation is not permitted via public signup." });
+    }
+    if (!["user", "worker"].includes(rawRole)) {
+      return res.status(400).json({ error: "Invalid role specified. Allowed roles: user, worker." });
+    }
+    const role = rawRole;
 
-    // 📱 Validate Phone Number: Exactly 10 digits starting with 6, 7, 8, or 9
-    if (phone) {
-      const cleanPhone = String(phone).replace(/\D/g, "");
-      if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+    let phone = "";
+    if (rawPhone !== undefined && rawPhone !== null && String(rawPhone).trim() !== "") {
+      const cleaned = isValidPhone(rawPhone);
+      if (!cleaned) {
         return res.status(400).json({ error: "Invalid phone number. Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9." });
       }
-      phone = cleanPhone;
+      phone = cleaned;
     }
 
-    // ── Create brand new user ──
+    await ensureDbConnection();
+
+    const userExists = await findUserByEmail(email);
+    if (userExists) {
+      return res.status(409).json({
+        error: "An account with this email already exists. Please sign in directly."
+      });
+    }
+
+    if (role === "worker") {
+      const workerExists = await Worker.findOne({ email: new RegExp(`^${escapeRegex(email)}$`, "i") });
+      if (workerExists) {
+        return res.status(409).json({
+          error: "A service provider profile with this email already exists."
+        });
+      }
+    }
+
     const user = await User.create({
       name,
       email,
       password,
-      role: role || "user",
-      city: city || "Kakinada",
-      phone: phone || "",
+      role,
+      city,
+      phone,
       isWorker: role === "worker",
     });
 
     let associatedWorker = null;
-
     if (role === "worker") {
-      const basePrice = SERVICE_BASE_PRICES[profession || "Plumbing"] || 350;
-      const multiplier = getPriceMultiplier(city || "");
+      const basePrice = SERVICE_BASE_PRICES[profession] || 350;
+      const multiplier = getPriceMultiplier(city);
       const locationPrice = Math.round(basePrice * multiplier);
 
-      associatedWorker = await Worker.create({
-        name,
-        email,
-        phone: phone || "",
-        service: profession || "Plumbing",
-        city: city || "Kakinada",
-        rating: 2.7,      // Bayesian new-worker baseline
-        ratingSum: 0,
-        reviews: 0,
-        price: locationPrice,
-        status: "Active"
-      });
-      user.isWorker = true;
-      user.workerProfileId = associatedWorker._id;
-      await user.save();
+      try {
+        associatedWorker = await Worker.create({
+          name,
+          email,
+          phone,
+          service: profession,
+          city,
+          rating: 2.7,
+          ratingSum: 0,
+          reviews: 0,
+          price: locationPrice,
+          status: "Active"
+        });
+        user.isWorker = true;
+        user.workerProfileId = associatedWorker._id;
+        await user.save();
+      } catch (workerErr) {
+        // Compensate orphaned User document if Worker creation fails
+        await User.findByIdAndDelete(user._id).catch(() => {});
+        throw workerErr;
+      }
     }
 
-    // Log the registration event
-    await ActivityLog.create({
-      user_id: user._id,
+    await safeLogActivity({
+      user_id: user._id.toString(),
       email: user.email,
       role: user.role,
       action: "SIGNUP",
-      device: req.headers["user-agent"] || "Generic Web Client",
-      ip: req.ip || "127.0.0.1",
-      city: city || "Unknown"
+      device: cleanStr(req.headers["user-agent"] || "Generic Web Client", 250),
+      ip: req.ip || "unknown",
+      city
     });
 
-    res.status(201).json({
-      success: true,
-      message: "User registered successfully",
-      loginContext: role === "worker" ? "provider" : "user",
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        actualRole: user.role,
-        city: user.city,
-        isWorker: user.isWorker || false,
-        workerProfileId: user.workerProfileId || null,
-      },
-      worker: associatedWorker ? {
-        id: associatedWorker._id,
-        name: associatedWorker.name,
-        service: associatedWorker.service,
-        city: associatedWorker.city,
-        price: associatedWorker.price,
-        status: associatedWorker.status,
-      } : null,
-      token: generateToken(user._id),
-    });
+    return res.status(201).json(
+      buildAuthResponse(user, associatedWorker, role === "worker" ? "provider" : "user", "User registered successfully")
+    );
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    if (error?.code === 11000) {
+      return res.status(409).json({ error: "An account with this email already exists." });
+    }
+    console.error("[registerUser] Error:", error.message);
+    return res.status(500).json({ error: "Failed to register account. Please try again." });
   }
 };
 
 export const loginUser = async (req, res) => {
   try {
-    let { email, password, loginAs } = req.body;
-    if (email) email = email.toLowerCase().trim();
+    const email = normalizeEmail(req.body.email);
+    const password = typeof req.body.password === "string" ? req.body.password : "";
+    const loginAs = typeof req.body.loginAs === "string" ? req.body.loginAs.trim().toLowerCase() : "";
 
-    const user = await User.findOne({ email });
+    if (!email || !password) {
+      return res.status(400).json({ error: "Email and password are required." });
+    }
 
+    await ensureDbConnection();
+
+    const user = await findUserByEmail(email, true);
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({ error: "Invalid email or password" });
     }
 
-    const associatedWorker = await Worker.findOne({ email: user.email });
+    if (isBlockedStatus(user.status)) {
+      return res.status(403).json({ error: "Your account has been blocked by admin. Please contact support." });
+    }
 
+    const associatedWorker = await findWorkerByEmailOrProfile(user);
     let loginContext = "user";
 
-    // ── ADMIN ACCESS: Always permitted from any login tab ──
     if (user.role === "admin") {
       loginContext = "admin";
     } else if (loginAs === "provider") {
-      // ── SERVICE PROVIDER TAB LOGIN ──
-      const hasWorkerAccount = !!associatedWorker || user.role === "worker" || user.isWorker === true;
+      const hasWorkerAccount = Boolean(associatedWorker) || user.role === "worker" || user.isWorker === true;
       if (!hasWorkerAccount) {
         return res.status(404).json({
           error: "No service provider profile found for this email. This account is registered as a Customer. Please switch to the User tab to sign in."
         });
       }
-      if (associatedWorker && associatedWorker.status === "Blocked") {
-        return res.status(403).json({
-          error: "CRITICAL: Your worker account has been PERMANENTLY BLOCKED by admin control."
-        });
-      }
       loginContext = "provider";
     } else if (loginAs === "user") {
-      // ── USER / CUSTOMER TAB LOGIN (Strict Separation) ──
-      if (user.role === "worker" || user.isWorker === true || !!associatedWorker) {
+      if (user.role === "worker" || user.isWorker === true || Boolean(associatedWorker)) {
         return res.status(403).json({
           error: "This account is registered as a Service Provider only. Please switch to the Service Provider tab to sign in."
         });
       }
       loginContext = "user";
     } else {
-      // Fallback
-      if (user.role === "worker" || user.isWorker === true) {
-        loginContext = "provider";
-      } else {
-        loginContext = "user";
-      }
+      loginContext = (user.role === "worker" || user.isWorker === true || Boolean(associatedWorker))
+        ? "provider"
+        : "user";
     }
 
-    // Log the login event
-    await ActivityLog.create({
-      user_id: user._id,
+    // Always check blocked worker status regardless of loginAs branch
+    if (loginContext === "provider" && associatedWorker && isBlockedStatus(associatedWorker.status)) {
+      return res.status(403).json({
+        error: "Your worker account has been permanently blocked by admin control."
+      });
+    }
+
+    await safeLogActivity({
+      user_id: user._id.toString(),
       email: user.email,
       role: user.role,
       action: loginContext === "provider" ? "LOGIN_PROVIDER" : "LOGIN",
-      device: req.headers["user-agent"] || "Generic Web Client",
-      ip: req.ip || "127.0.0.1",
+      device: cleanStr(req.headers["user-agent"] || "Generic Web Client", 250),
+      ip: req.ip || "unknown",
       city: user.city || "Unknown"
     });
 
-    res.json({
-      success: true,
-      message: "Login successful",
-      loginContext,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: loginContext === "provider" ? "worker" : user.role,
-        actualRole: user.role,
-        city: user.city,
-        isWorker: user.isWorker || !!associatedWorker || false,
-        workerProfileId: user.workerProfileId || (associatedWorker ? associatedWorker._id : null),
-      },
-      worker: associatedWorker ? {
-        id: associatedWorker._id,
-        name: associatedWorker.name,
-        service: associatedWorker.service,
-        city: associatedWorker.city,
-        price: associatedWorker.price,
-        status: associatedWorker.status,
-      } : null,
-      token: generateToken(user._id),
-    });
+    return res.json(buildAuthResponse(user, associatedWorker, loginContext, "Login successful"));
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[loginUser] Error:", error.message);
+    return res.status(500).json({ error: "Login failed. Please try again." });
   }
 };
 
 // ── JOIN AS WORKER: existing user registers as a service provider ──────────
 export const joinAsWorker = async (req, res) => {
   try {
-    let { email, password, profession, city } = req.body;
-    if (email) email = email.toLowerCase().trim();
+    const email = normalizeEmail(req.body.email);
+    const password = typeof req.body.password === "string" ? req.body.password : "";
+    const profession = cleanStr(req.body.profession, 80);
+    const city = cleanStr(req.body.city, 100);
 
     if (!email || !password || !profession || !city) {
       return res.status(400).json({ error: "Email, password, profession and city are required." });
     }
 
-    // 1. Verify the user exists and credentials match
-    const user = await User.findOne({ email });
+    await ensureDbConnection();
+
+    const user = await findUserByEmail(email, true);
     if (!user) {
       return res.status(404).json({ error: "No account found with this email. Please sign up first." });
     }
+    if (isBlockedStatus(user.status)) {
+      return res.status(403).json({ error: "Your account has been blocked by admin." });
+    }
+    if (user.role === "admin") {
+      return res.status(403).json({ error: "Admin accounts cannot register as service providers." });
+    }
+
     const passwordValid = await user.comparePassword(password);
     if (!passwordValid) {
       return res.status(401).json({ error: "Invalid password. Please check your credentials." });
     }
 
-    // 2. Check if a worker profile already exists for this email
-    let worker = await Worker.findOne({ email });
+    let worker = await findWorkerByEmailOrProfile(user);
+    if (worker && isBlockedStatus(worker.status)) {
+      return res.status(403).json({ error: "Your worker profile has been blocked by admin." });
+    }
+
     if (!worker) {
-      // 3. Create the Worker record
       const basePrice = SERVICE_BASE_PRICES[profession] || 350;
-      const multiplier = getPriceMultiplier(city || "");
+      const multiplier = getPriceMultiplier(city);
       const locationPrice = Math.round(basePrice * multiplier);
 
       worker = await Worker.create({
         name: user.name,
-        email,
+        email: user.email.toLowerCase(),
+        phone: user.phone || "",
         service: profession,
         city,
         rating: 2.7,
@@ -305,429 +374,369 @@ export const joinAsWorker = async (req, res) => {
         status: "Active"
       });
     } else {
-      worker.service = profession;
-      worker.city = city;
+      // Do not silently overwrite an existing worker profile's core fields without explicit admin action
+      worker.city = worker.city || city;
+      worker.service = worker.service || profession;
+      if (user.phone && !worker.phone) worker.phone = user.phone;
       await worker.save();
     }
 
-    // 4. Update user: mark as worker, store reference
     user.isWorker = true;
     user.workerProfileId = worker._id;
     await user.save();
 
-    // 5. Log the event
-    await ActivityLog.create({
-      user_id: user._id,
+    await safeLogActivity({
+      user_id: user._id.toString(),
       email: user.email,
       role: user.role,
       action: "JOIN_AS_WORKER",
-      device: req.headers["user-agent"] || "Generic Web Client",
-      ip: req.ip || "127.0.0.1",
-      city: city || "Unknown"
+      device: cleanStr(req.headers["user-agent"] || "Generic Web Client", 250),
+      ip: req.ip || "unknown",
+      city
     });
 
-    res.status(200).json({
-      success: true,
-      message: "Service provider profile created successfully!",
-      loginContext: "provider",
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: "worker",
-        actualRole: user.role,
-        city: user.city,
-        isWorker: true,
-        workerProfileId: worker._id,
-      },
-      worker: {
-        id: worker._id,
-        name: worker.name,
-        service: worker.service,
-        city: worker.city,
-        price: worker.price,
-      },
-      token: generateToken(user._id),
-    });
+    return res.status(200).json(
+      buildAuthResponse(user, worker, "provider", "Service provider profile ready!")
+    );
   } catch (error) {
     console.error("[joinAsWorker] Error:", error.message);
-    res.status(500).json({ error: `Failed to create service provider profile: ${error.message}` });
+    return res.status(500).json({ error: "Failed to create service provider profile." });
   }
 };
 
 export const googleAuth = async (req, res) => {
-  console.log("📡 [googleAuth] Request received. Body:", req.body);
   try {
-    let { accessToken, idToken, credential, role, profession, city, phone, name: customName, loginAs, email: fallbackEmail, name: fallbackName } = req.body;
-    
-    // ✅ Validate role – only 'user' or 'worker' allowed for Google signup
-    if (role && !['user', 'worker'].includes(role)) {
-      return res.status(400).json({ error: 'Invalid role for Google signup. Allowed roles: user, worker.' });
+    const accessToken = typeof req.body.accessToken === "string" ? req.body.accessToken.trim() : "";
+    const idTokenRaw = typeof req.body.idToken === "string" ? req.body.idToken.trim() : "";
+    const credentialRaw = typeof req.body.credential === "string" ? req.body.credential.trim() : "";
+    const rawRole = typeof req.body.role === "string" ? req.body.role.trim().toLowerCase() : "";
+    const profession = cleanStr(req.body.profession, 80) || "Carpentry";
+    const city = cleanStr(req.body.city, 100) || "Kakinada";
+    const customName = cleanStr(req.body.name, 120);
+    const loginAs = typeof req.body.loginAs === "string" ? req.body.loginAs.trim().toLowerCase() : "";
+    let phone = req.body.phone;
+
+    if (rawRole && !["user", "worker"].includes(rawRole)) {
+      return res.status(400).json({ error: "Invalid role for Google signup. Allowed roles: user, worker." });
     }
 
-    let email = null;
-    let name = null;
+    const expectedClientId = (process.env.GOOGLE_CLIENT_ID || process.env.REACT_APP_GOOGLE_CLIENT_ID || "").trim();
+    const allowMock = process.env.NODE_ENV === "development" && process.env.ENABLE_MOCK_AUTH === "true";
 
-    // 1. Verify token with Google
+    let email = "";
+    let name = "";
+
     if (accessToken) {
-      if (accessToken.startsWith("mock_") || accessToken === "mock_token") {
-        email = fallbackEmail;
-        name = customName || fallbackName || "Google User";
+      if (allowMock && (accessToken.startsWith("mock_") || accessToken === "mock_token")) {
+        email = normalizeEmail(req.body.email);
+        name = customName || "Google User";
       } else {
-        const googleUserinfoUrl = `https://www.googleapis.com/oauth2/v3/userinfo?access_token=${accessToken}`;
-        console.log("📡 [googleAuth] Verifying access token with Google: fetching", googleUserinfoUrl);
-        let googleRes;
-        try {
-          googleRes = await executeWithRetry(() => fetch(googleUserinfoUrl), 3, 500);
-        } catch (netErr) {
-          console.error("💥 [googleAuth] Network error reaching Google UserInfo:", netErr.message);
-          return res.status(503).json({ error: "Could not reach Google servers. Please check your connection and try again." });
+        // Verify access token audience when GOOGLE_CLIENT_ID is configured
+        if (expectedClientId) {
+          let tokenInfoRes;
+          try {
+            tokenInfoRes = await executeWithRetry(
+              () => fetch("https://oauth2.googleapis.com/tokeninfo", {
+                method: "POST",
+                headers: { "Content-Type": "application/x-www-form-urlencoded" },
+                body: new URLSearchParams({ access_token: accessToken }),
+                signal: AbortSignal.timeout(5000),
+              }),
+              2,
+              300
+            );
+          } catch {
+            return res.status(503).json({ error: "Could not reach Google servers. Please try again." });
+          }
+          if (!tokenInfoRes.ok) {
+            return res.status(401).json({ error: "Google authentication failed. Please try again." });
+          }
+          const tokenInfo = await tokenInfoRes.json();
+          const audMatch = tokenInfo.aud === expectedClientId || tokenInfo.azp === expectedClientId;
+          if (!audMatch) {
+            return res.status(401).json({ error: "Google token audience mismatch." });
+          }
         }
 
-        console.log("📡 [googleAuth] Google UserInfo response status:", googleRes.status);
+        // Fetch userinfo using Authorization header (never query string or logs)
+        let googleRes;
+        try {
+          googleRes = await executeWithRetry(
+            () => fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+              headers: { Authorization: `Bearer ${accessToken}` },
+              signal: AbortSignal.timeout(5000),
+            }),
+            2,
+            300
+          );
+        } catch {
+          return res.status(503).json({ error: "Could not reach Google servers. Please try again." });
+        }
+
         if (!googleRes.ok) {
-          const errText = await googleRes.text();
-          console.error("❌ [googleAuth] Google token verification failed. Response body:", errText);
-          return res.status(401).json({ error: "Google authentication failed. Your session may have expired. Please try again." });
+          return res.status(401).json({ error: "Google authentication failed. Your session may have expired." });
         }
 
         const googleUser = await googleRes.json();
-        console.log("📡 [googleAuth] Google UserInfo returned user:", googleUser);
-        email = googleUser.email;
-        name = googleUser.name;
+        if (googleUser.email_verified !== true && googleUser.email_verified !== "true") {
+          return res.status(401).json({ error: "Google email address is not verified." });
+        }
+        email = normalizeEmail(googleUser.email);
+        name = cleanStr(googleUser.name, 120);
       }
-    } else if (idToken || credential) {
-      const token = idToken || credential;
-      const googleTokenInfoUrl = `https://oauth2.googleapis.com/tokeninfo?id_token=${token}`;
-      console.log("📡 [googleAuth] Verifying ID token with Google: fetching", googleTokenInfoUrl);
+    } else if (idTokenRaw || credentialRaw) {
+      const token = idTokenRaw || credentialRaw;
       let googleRes;
       try {
-        googleRes = await executeWithRetry(() => fetch(googleTokenInfoUrl), 3, 500);
-      } catch (netErr) {
-        console.error("💥 [googleAuth] Network error reaching Google TokenInfo:", netErr.message);
-        return res.status(503).json({ error: "Could not reach Google servers. Please check your connection and try again." });
+        googleRes = await executeWithRetry(
+          () => fetch("https://oauth2.googleapis.com/tokeninfo", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ id_token: token }),
+            signal: AbortSignal.timeout(5000),
+          }),
+          2,
+          300
+        );
+      } catch {
+        return res.status(503).json({ error: "Could not reach Google servers. Please try again." });
       }
 
       if (!googleRes.ok) {
-        const errText = await googleRes.text();
-        console.error("❌ [googleAuth] Google ID token verification failed. Response body:", errText);
         return res.status(401).json({ error: "Google authentication failed. Invalid token." });
       }
 
       const tokenPayload = await googleRes.json();
-      console.log("📡 [googleAuth] Google TokenInfo payload:", tokenPayload);
-      email = tokenPayload.email;
-      name = tokenPayload.name;
+      const validIss =
+        tokenPayload.iss === "accounts.google.com" ||
+        tokenPayload.iss === "https://accounts.google.com";
+      if (!validIss) {
+        return res.status(401).json({ error: "Invalid Google token issuer." });
+      }
+      if (expectedClientId && tokenPayload.aud !== expectedClientId) {
+        return res.status(401).json({ error: "Google token audience mismatch." });
+      }
+      if (tokenPayload.email_verified !== true && tokenPayload.email_verified !== "true") {
+        return res.status(401).json({ error: "Google email address is not verified." });
+      }
+      email = normalizeEmail(tokenPayload.email);
+      name = cleanStr(tokenPayload.name, 120);
     } else {
       return res.status(400).json({ error: "Missing Google access token or credential." });
     }
 
-    if (email) email = email.toLowerCase().trim();
-
-    if (!email) {
-      console.warn("⚠️ [googleAuth] Google account returned no verified email address");
-      return res.status(400).json({ error: "Google account does not have a verified email address." });
+    if (!email || !EMAIL_RE.test(email)) {
+      return res.status(400).json({ error: "Google account does not have a valid verified email address." });
     }
 
-    // Ensure database connection is ready
     await ensureDbConnection();
 
-    // 2. Check if user already exists in database with retry
-    let user = await executeWithRetry(() => User.findOne({ email }));
-    console.log("📡 [googleAuth] Found existing user in DB:", user ? `${user.email} (${user.role})` : "None");
-    const placeholderPassword = `GoogleOAuthSecurePassword123!`;
-    const isSignupFlow = !!role;
-
+    let user = await executeWithRetry(() => findUserByEmail(email));
+    const isSignupFlow = Boolean(rawRole);
     let loginContext = "user";
     let associatedWorker = null;
 
-    // ── SIGNUP FLOW: role was provided ──────────────────────
     if (isSignupFlow) {
       if (user) {
         return res.status(409).json({
-          error: `An account with this email (${email}) already exists. Please go to the login page and sign in instead.`
+          error: "An account with this email already exists. Please go to the login page and sign in instead."
         });
       }
 
-      // 📱 Validate Phone Number: Exactly 10 digits starting with 6, 7, 8, or 9
-      if (phone) {
-        const cleanPhone = String(phone).replace(/\D/g, "");
-        if (cleanPhone.length !== 10 || !/^[6-9]\d{9}$/.test(cleanPhone)) {
+      let cleanPhone = "";
+      if (phone !== undefined && phone !== null && String(phone).trim() !== "") {
+        const validated = isValidPhone(phone);
+        if (!validated) {
           return res.status(400).json({ error: "Invalid phone number. Please enter a valid 10-digit mobile number starting with 6, 7, 8, or 9." });
         }
-        phone = cleanPhone;
+        cleanPhone = validated;
       }
 
-      const finalName = customName || name;
+      // Unique cryptographically random password per Google account (never a shared hardcoded password)
+      const randomPassword = crypto.randomBytes(32).toString("hex");
+      const finalName = customName || name || email.split("@")[0];
+
       user = await executeWithRetry(() => User.create({
         name: finalName,
         email,
-        password: placeholderPassword,
-        role: role || "user",
-        city: city || "Kakinada",
-        phone: phone || "",
-        isWorker: role === "worker",
+        password: randomPassword,
+        role: rawRole,
+        city,
+        phone: cleanPhone,
+        isWorker: rawRole === "worker",
       }));
 
-      if (role === "worker") {
-        const basePrice = SERVICE_BASE_PRICES[profession || "Carpentry"] || 350;
-        const multiplier = getPriceMultiplier(city || "Kakinada");
+      if (rawRole === "worker") {
+        const basePrice = SERVICE_BASE_PRICES[profession] || 350;
+        const multiplier = getPriceMultiplier(city);
         const locationPrice = Math.round(basePrice * multiplier);
 
-        associatedWorker = await executeWithRetry(() => Worker.create({
-          name: user.name,
-          email,
-          service: profession || "Carpentry",
-          city: city || "Kakinada",
-          rating: 2.7,
-          ratingSum: 0,
-          reviews: 0,
-          price: locationPrice,
-          status: "Active"
-        }));
-        user.isWorker = true;
-        user.workerProfileId = associatedWorker._id;
-        await user.save();
+        try {
+          associatedWorker = await executeWithRetry(() => Worker.create({
+            name: user.name,
+            email,
+            phone: cleanPhone,
+            service: profession,
+            city,
+            rating: 2.7,
+            ratingSum: 0,
+            reviews: 0,
+            price: locationPrice,
+            status: "Active"
+          }));
+          user.isWorker = true;
+          user.workerProfileId = associatedWorker._id;
+          await user.save();
+        } catch (workerErr) {
+          await User.findByIdAndDelete(user._id).catch(() => {});
+          throw workerErr;
+        }
         loginContext = "provider";
-      } else {
-        loginContext = "user";
       }
 
-      await executeWithRetry(() => ActivityLog.create({
-        user_id: user._id,
+      await safeLogActivity({
+        user_id: user._id.toString(),
         email: user.email,
         role: user.role,
         action: "SIGNUP",
-        device: req.headers["user-agent"] || "Generic Web Client",
-        ip: req.ip || "127.0.0.1",
-        city: city || "Kakinada"
-      }));
-
-    // ── LOGIN FLOW: no role passed ───────────────────────────
+        device: cleanStr(req.headers["user-agent"] || "Generic Web Client", 250),
+        ip: req.ip || "unknown",
+        city
+      });
     } else {
       if (!user) {
         return res.status(404).json({ error: "No account found with this Google email. Please sign up first." });
       }
+      if (isBlockedStatus(user.status)) {
+        return res.status(403).json({ error: "Your account has been blocked by admin. Please contact support." });
+      }
 
-      associatedWorker = await executeWithRetry(() => Worker.findOne({ email: user.email }));
+      associatedWorker = await findWorkerByEmailOrProfile(user);
 
       if (user.role === "admin") {
         loginContext = "admin";
       } else if (loginAs === "provider") {
-        const hasWorkerAccount = !!associatedWorker || user.role === "worker" || user.isWorker === true;
+        const hasWorkerAccount = Boolean(associatedWorker) || user.role === "worker" || user.isWorker === true;
         if (!hasWorkerAccount) {
           return res.status(404).json({
             error: "No service provider profile found for this Google email. This account is registered as a Customer. Please switch to the User tab to sign in."
           });
         }
-        if (associatedWorker && associatedWorker.status === "Blocked") {
-          return res.status(403).json({ error: "Your worker account has been blocked by admin. Please contact support." });
-        }
         loginContext = "provider";
       } else if (loginAs === "user") {
-        if (user.role === "worker" || user.isWorker === true || !!associatedWorker) {
+        if (user.role === "worker" || user.isWorker === true || Boolean(associatedWorker)) {
           return res.status(403).json({
             error: "This account is registered as a Service Provider only. Please switch to the Service Provider tab to sign in."
           });
         }
         loginContext = "user";
       } else {
-        if (user.role === "worker" || user.isWorker === true) {
-          loginContext = "provider";
-        } else {
-          loginContext = "user";
-        }
+        loginContext = (user.role === "worker" || user.isWorker === true || Boolean(associatedWorker))
+          ? "provider"
+          : "user";
       }
 
-      await executeWithRetry(() => ActivityLog.create({
-        user_id: user._id,
+      if (loginContext === "provider" && associatedWorker && isBlockedStatus(associatedWorker.status)) {
+        return res.status(403).json({ error: "Your worker account has been blocked by admin. Please contact support." });
+      }
+
+      await safeLogActivity({
+        user_id: user._id.toString(),
         email: user.email,
         role: user.role,
         action: loginContext === "provider" ? "LOGIN_PROVIDER" : "LOGIN",
-        device: req.headers["user-agent"] || "Generic Web Client",
-        ip: req.ip || "127.0.0.1",
+        device: cleanStr(req.headers["user-agent"] || "Generic Web Client", 250),
+        ip: req.ip || "unknown",
         city: user.city || "Unknown"
-      }));
+      });
     }
 
-    res.status(200).json({
-      success: true,
-      message: "Authentication successful",
-      loginContext,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: loginContext === "provider" ? "worker" : user.role,
-        actualRole: user.role,
-        city: user.city,
-        isWorker: user.isWorker || !!associatedWorker || false,
-        workerProfileId: user.workerProfileId || (associatedWorker ? associatedWorker._id : null),
-      },
-      worker: associatedWorker ? {
-        id: associatedWorker._id,
-        name: associatedWorker.name,
-        service: associatedWorker.service,
-        city: associatedWorker.city,
-        price: associatedWorker.price,
-        status: associatedWorker.status,
-      } : null,
-      token: generateToken(user._id),
-    });
-
+    return res.status(200).json(
+      buildAuthResponse(user, associatedWorker, loginContext, "Authentication successful")
+    );
   } catch (error) {
+    if (error?.code === 11000) {
+      return res.status(409).json({ error: "An account with this email already exists." });
+    }
     console.error("[googleAuth] Error:", error.message);
-    res.status(500).json({ error: `Server error during Google authentication: ${error.message}` });
+    return res.status(500).json({ error: "Server error during Google authentication." });
   }
 };
 
 export const googleMockAuth = async (req, res) => {
+  if (process.env.NODE_ENV !== "development" || process.env.ENABLE_MOCK_AUTH !== "true") {
+    return res.status(404).json({ error: "Not found" });
+  }
   try {
-    let { email, name, role, profession, city, phone, loginAs } = req.body;
-    if (email) email = email.toLowerCase().trim();
-    
-    // ✅ Validate role – only 'user' or 'worker' allowed for mock Google signup
-    if (role && !['user', 'worker'].includes(role)) {
-      return res.status(400).json({ error: 'Invalid role for mock Google signup. Allowed roles: user, worker.' });
+    const email = normalizeEmail(req.body.email);
+    const name = cleanStr(req.body.name, 120);
+    const rawRole = typeof req.body.role === "string" ? req.body.role.trim().toLowerCase() : "";
+    const profession = cleanStr(req.body.profession, 80) || "Carpentry";
+    const city = cleanStr(req.body.city, 100) || "Kakinada";
+    const loginAs = typeof req.body.loginAs === "string" ? req.body.loginAs.trim().toLowerCase() : "";
+
+    if (rawRole && !["user", "worker"].includes(rawRole)) {
+      return res.status(400).json({ error: "Invalid role for mock Google signup." });
     }
-    
     if (!email || !name) {
       return res.status(400).json({ error: "Email and name are required for mock Google auth." });
     }
 
-    // Ensure database connection is ready
     await ensureDbConnection();
 
-    // Find existing user or auto-create a regular user with retry
-    let user = await executeWithRetry(() => User.findOne({ email }));
-    const isSignupFlow = !!role;
+    let user = await findUserByEmail(email);
     let loginContext = "user";
     let associatedWorker = null;
 
-    if (isSignupFlow) {
+    if (rawRole) {
       if (user) {
-        return res.status(409).json({
-          error: `An account with this email (${email}) already exists. Please go to the login page and sign in instead.`
-        });
+        return res.status(409).json({ error: "An account with this email already exists." });
       }
-
-      user = await executeWithRetry(() => User.create({
+      user = await User.create({
         name,
         email,
-        password: `GoogleMockAuth_${Date.now()}`,
-        role: role || "user",
-        city: city || "Kakinada",
-        phone: phone || "",
-        isWorker: role === "worker",
-      }));
-
-      if (role === "worker") {
-        const basePrice = SERVICE_BASE_PRICES[profession || "Carpentry"] || 350;
-        const multiplier = getPriceMultiplier(city || "Kakinada");
-        const locationPrice = Math.round(basePrice * multiplier);
-
-        associatedWorker = await executeWithRetry(() => Worker.create({
+        password: crypto.randomBytes(32).toString("hex"),
+        role: rawRole,
+        city,
+        phone: isValidPhone(req.body.phone) || "",
+        isWorker: rawRole === "worker",
+      });
+      if (rawRole === "worker") {
+        const basePrice = SERVICE_BASE_PRICES[profession] || 350;
+        const multiplier = getPriceMultiplier(city);
+        associatedWorker = await Worker.create({
           name,
           email,
-          service: profession || "Carpentry",
-          city: city || "Kakinada",
+          phone: user.phone || "",
+          service: profession,
+          city,
           rating: 2.7,
           ratingSum: 0,
           reviews: 0,
-          price: locationPrice,
+          price: Math.round(basePrice * multiplier),
           status: "Active"
-        }));
-        user.isWorker = true;
+        });
         user.workerProfileId = associatedWorker._id;
         await user.save();
         loginContext = "provider";
-      } else {
-        loginContext = "user";
       }
-
-      await executeWithRetry(() => ActivityLog.create({
-        user_id: user._id,
-        email: user.email,
-        role: user.role,
-        action: "SIGNUP",
-        device: req.headers["user-agent"] || "Google Mock Auth",
-        ip: req.ip || "127.0.0.1",
-        city: city || "Kakinada"
-      }));
-
     } else {
-      // Login flow
-      if (!user) {
-        return res.status(404).json({ error: "No account found with this Google email. Please sign up first." });
+      if (!user) return res.status(404).json({ error: "No account found. Please sign up first." });
+      if (isBlockedStatus(user.status)) return res.status(403).json({ error: "Account blocked." });
+      associatedWorker = await findWorkerByEmailOrProfile(user);
+      loginContext = user.role === "admin"
+        ? "admin"
+        : (loginAs === "provider" || user.role === "worker" || user.isWorker || associatedWorker ? "provider" : "user");
+      if (loginContext === "provider" && associatedWorker && isBlockedStatus(associatedWorker.status)) {
+        return res.status(403).json({ error: "Your worker account has been blocked by admin." });
       }
-
-      associatedWorker = await executeWithRetry(() => Worker.findOne({ email: user.email }));
-
-      if (user.role === "admin") {
-        loginContext = "admin";
-      } else if (loginAs === "provider") {
-        const hasWorkerAccount = !!associatedWorker || user.role === "worker" || user.isWorker === true;
-        if (!hasWorkerAccount) {
-          return res.status(404).json({
-            error: "No service provider profile found for this Google email. This account is registered as a Customer. Please switch to the User tab to sign in."
-          });
-        }
-        if (associatedWorker && associatedWorker.status === "Blocked") {
-          return res.status(403).json({ error: "Your worker account has been blocked by admin." });
-        }
-        loginContext = "provider";
-      } else if (loginAs === "user") {
-        if (user.role === "worker" || user.isWorker === true || !!associatedWorker) {
-          return res.status(403).json({
-            error: "This account is registered as a Service Provider only. Please switch to the Service Provider tab to sign in."
-          });
-        }
-        loginContext = "user";
-      } else {
-        if (user.role === "worker" || user.isWorker === true) {
-          loginContext = "provider";
-        } else {
-          loginContext = "user";
-        }
-      }
-
-      await executeWithRetry(() => ActivityLog.create({
-        user_id: user._id,
-        email: user.email,
-        role: user.role,
-        action: loginContext === "provider" ? "LOGIN_PROVIDER" : "LOGIN",
-        device: req.headers["user-agent"] || "Google Mock Auth",
-        ip: req.ip || "127.0.0.1",
-        city: user.city || "Unknown"
-      }));
     }
 
-    return res.status(200).json({
-      success: true,
-      message: "Google Mock Authentication successful",
-      loginContext,
-      user: {
-        id: user._id,
-        name: user.name,
-        email: user.email,
-        role: loginContext === "provider" ? "worker" : user.role,
-        actualRole: user.role,
-        city: user.city,
-        isWorker: user.isWorker || !!associatedWorker || false,
-        workerProfileId: user.workerProfileId || (associatedWorker ? associatedWorker._id : null),
-      },
-      worker: associatedWorker ? {
-        id: associatedWorker._id,
-        name: associatedWorker.name,
-        service: associatedWorker.service,
-        city: associatedWorker.city,
-        price: associatedWorker.price,
-        status: associatedWorker.status,
-      } : null,
-      token: generateToken(user._id),
-    });
+    return res.status(200).json(
+      buildAuthResponse(user, associatedWorker, loginContext, "Google Mock Authentication successful")
+    );
   } catch (error) {
     console.error("[googleMockAuth] Error:", error.message);
-    res.status(500).json({ error: `Mock Google auth failed: ${error.message}` });
+    return res.status(500).json({ error: "Mock Google auth failed." });
   }
 };

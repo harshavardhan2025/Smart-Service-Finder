@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { FaEye, FaEyeSlash, FaUser, FaTools, FaEnvelope, FaLock, FaPhone, FaMapMarkerAlt, FaRocket, FaCheckCircle } from "react-icons/fa";
+import { FaEye, FaEyeSlash, FaUser, FaTools, FaEnvelope, FaLock, FaPhone, FaMapMarkerAlt, FaRocket, FaCheckCircle, FaExclamationTriangle, FaTimesCircle, FaHeart } from "react-icons/fa";
 import safeJson from "../utils/safeJson";
 import { useGoogleLogin } from "@react-oauth/google";
 import { useRef } from "react";
@@ -49,9 +49,9 @@ function ResultPopup({ result, onClose, navigate }) {
   if (!result) return null;
 
   const config = {
-    success: { icon: "✅", title: "Registration Successful!", titleColor: "#15803d", bg: "rgba(22, 163, 74, 0.04)", border: "rgba(22, 163, 74, 0.2)" },
-    exists: { icon: "⚠️", title: "Account Already Exists", titleColor: "#92400e", bg: "rgba(245, 158, 11, 0.04)", border: "rgba(245, 158, 11, 0.2)" },
-    fail: { icon: "❌", title: "Registration Failed", titleColor: "#dc2626", bg: "rgba(220, 38, 38, 0.04)", border: "rgba(220, 38, 38, 0.2)" },
+    success: { icon: <FaCheckCircle size={48} style={{ color: "#15803d" }} />, title: "Registration Successful!", titleColor: "#15803d", bg: "rgba(22, 163, 74, 0.04)", border: "rgba(22, 163, 74, 0.2)" },
+    exists: { icon: <FaExclamationTriangle size={48} style={{ color: "#92400e" }} />, title: "Account Already Exists", titleColor: "#92400e", bg: "rgba(245, 158, 11, 0.04)", border: "rgba(245, 158, 11, 0.2)" },
+    fail: { icon: <FaTimesCircle size={48} style={{ color: "#dc2626" }} />, title: "Registration Failed", titleColor: "#dc2626", bg: "rgba(220, 38, 38, 0.04)", border: "rgba(220, 38, 38, 0.2)" },
   }[result.type] || {};
 
   return (
@@ -63,7 +63,7 @@ function ResultPopup({ result, onClose, navigate }) {
       <div style={{
         background: "var(--bg-card, white)",
         border: `2px solid ${config.border || "#e2e8f0"}`,
-        borderRadius: "var(--fs-xl, 24px)", padding: "44px 40px", maxWidth: "420px", width: "95%",
+        borderRadius: "24px", padding: "44px 40px", maxWidth: "420px", width: "95%",
         textAlign: "center",
         boxShadow: "0 30px 80px rgba(0, 0, 0, 0.25)",
         animation: "signupPopIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both"
@@ -91,11 +91,11 @@ function ResultPopup({ result, onClose, navigate }) {
               fontSize: "14px", fontWeight: 700, cursor: "pointer", width: "100%",
               boxShadow: "0 6px 20px rgba(30, 58, 95, 0.3)",
             }}>
-              🔑 Sign In to My Account
+              Sign In to My Account
             </button>
             <button onClick={onClose} style={{
               background: "transparent", color: "var(--text-secondary)",
-              border: "2px solid var(--border, #e2e8f0)", borderRadius: "14px",
+              border: "1.5px solid var(--border-strong)", borderRadius: "14px",
               padding: "12px 28px", fontSize: "13px", fontWeight: 600,
               cursor: "pointer", width: "100%",
             }}>
@@ -153,8 +153,8 @@ const InputField = ({ icon: Icon, label, hint, id, type = "text", placeholder, v
         style={{
           width: "100%", boxSizing: "border-box",
           padding: Icon ? "12px 14px 12px 40px" : "12px 14px",
-          borderRadius: "var(--fs-xs, 12px)",
-          border: "2px solid var(--border, #e2e8f0)",
+          borderRadius: "12px",
+          border: "1.5px solid var(--border-strong)",
           background: "var(--bg-card, #ffffff)",
           color: "var(--text-main)", fontSize: "14px", fontWeight: 500,
           outline: "none", transition: "all 0.2s ease",
@@ -233,7 +233,7 @@ function Signup() {
         setPopupResult({ type: "fail", message: data.error || "Registration failed. Please try again." });
         return;
       }
-      if (!data.user?.email) {
+      if (!data.user?.email || !data.token) {
         setPopupResult({ type: "fail", message: "Account verification failed." });
         return;
       }
@@ -430,7 +430,7 @@ function Signup() {
 
   // ── Render ────────────────────────────────────────────────
   return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "var(--bg-main, var(--bg-main))" }}>
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "var(--bg-main)" }}>
       <Navbar />
       <ResultPopup result={popupResult} onClose={() => setPopupResult(null)} navigate={navigate} />
 
@@ -456,7 +456,7 @@ function Signup() {
         </div>
 
         <div style={{
-          display: "flex", width: "100%", maxWidth: isMobile ? "340px" : "760px",
+          display: "flex", width: "100%", maxWidth: isMobile ? "94%" : "780px",
           borderRadius: "20px", overflow: "hidden",
           boxShadow: "0 25px 80px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.05)",
           position: "relative", zIndex: 1,
@@ -466,7 +466,7 @@ function Signup() {
           {/* ── Left Panel (Desktop Only) ────────────────────────────── */}
           {!isMobile && (
             <div style={{
-              width: "280px", flexShrink: 0,
+              width: "290px", flexShrink: 0,
               background: "linear-gradient(135deg, #0c1929 0%, #1a365d 50%, #1e3a5f 100%)",
               padding: "24px 20px", display: "flex", flexDirection: "column",
               justifyContent: "center", position: "relative", overflow: "hidden",
@@ -486,7 +486,7 @@ function Signup() {
 
               <div style={{ position: "relative", zIndex: 1 }}>
                 <div style={{
-                  width: "44px", height: "44px", borderRadius: "var(--fs-xs, 12px)",
+                  width: "44px", height: "44px", borderRadius: "12px",
                   background: "linear-gradient(135deg, #059669 0%, var(--success) 100%)",
                   display: "flex", alignItems: "center", justifyContent: "center",
                   marginBottom: "16px", boxShadow: "0 6px 18px rgba(5, 150, 105, 0.3)",
@@ -569,7 +569,7 @@ function Signup() {
                     width: "100%", display: "flex", alignItems: "center", gap: "16px",
                     padding: "20px 18px", marginBottom: "14px",
                     background: "var(--bg-card, white)",
-                    border: "2px solid var(--border, #e2e8f0)",
+                    border: "1.5px solid var(--border-strong)",
                     borderRadius: "16px", cursor: "pointer", transition: "all 0.3s ease",
                     textAlign: "left", position: "relative",
                   }}
@@ -604,7 +604,7 @@ function Signup() {
                     width: "100%", display: "flex", alignItems: "center", gap: "16px",
                     padding: "20px 18px", marginBottom: "20px",
                     background: "var(--bg-card, white)",
-                    border: "2px solid var(--border, #e2e8f0)",
+                    border: "1.5px solid var(--border-strong)",
                     borderRadius: "16px", cursor: "pointer", transition: "all 0.3s ease",
                     textAlign: "left", position: "relative",
                   }}
@@ -646,7 +646,7 @@ function Signup() {
                     width: "100%", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px",
                     padding: "14px 18px",
                     background: "var(--bg-card, white)",
-                    border: "2px solid var(--border, #e2e8f0)",
+                    border: "1.5px solid var(--border-strong)",
                     borderRadius: "14px", cursor: "pointer", transition: "all 0.2s",
                     fontSize: "14px", fontWeight: 700, color: "var(--text-main)",
                   }}
@@ -657,7 +657,7 @@ function Signup() {
                   Sign up with Email & Password
                 </button>
 
-                <p style={{ textAlign: "center", marginTop: "var(--fs-xl, 24px)", fontSize: "14px", color: "var(--text-muted)" }}>
+                <p style={{ textAlign: "center", marginTop: "24px", fontSize: "14px", color: "var(--text-muted)" }}>
                   Already have an account?{" "}
                   <Link to="/login" style={{ color: "#2d5a9e", fontWeight: 700, textDecoration: "none" }}>Sign in</Link>
                 </p>
@@ -669,10 +669,10 @@ function Signup() {
             ═══════════════════════════════════════════════════════ */}
             {step === "worker-details" && (
               <>
-                <div style={{ marginBottom: "var(--fs-xl, 24px)" }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)", marginBottom: "8px" }}>
+                <div style={{ marginBottom: "24px" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "8px" }}>
                     <div style={{
-                      width: "44px", height: "44px", borderRadius: "var(--fs-xs, 12px)",
+                      width: "44px", height: "44px", borderRadius: "12px",
                       background: "linear-gradient(135deg, #065f46, #059669)",
                       display: "flex", alignItems: "center", justifyContent: "center",
                       boxShadow: "0 6px 16px rgba(5, 150, 105, 0.25)",
@@ -715,7 +715,7 @@ function Signup() {
                       value={workerProfession} onChange={(e) => setWorkerProfession(e.target.value)}
                       style={{
                         width: "100%", boxSizing: "border-box", padding: "12px 14px",
-                        borderRadius: "var(--fs-xs, 12px)", border: "2px solid var(--border, #e2e8f0)",
+                        borderRadius: "12px", border: "1.5px solid var(--border-strong)",
                         background: "var(--bg-card, #fff)", color: "var(--text-main)",
                         fontSize: "14px", fontWeight: 500, outline: "none", transition: "border-color 0.2s",
                       }}
@@ -741,7 +741,7 @@ function Signup() {
                   <div style={{
                     background: "rgba(5, 150, 105, 0.05)",
                     border: "1px solid rgba(5, 150, 105, 0.15)",
-                    borderRadius: "var(--fs-xs, 12px)", padding: "12px 16px",
+                    borderRadius: "12px", padding: "12px 16px",
                     fontSize: "13px", color: "var(--text-secondary)",
                     display: "flex", alignItems: "center", gap: "10px",
                   }}>
@@ -795,7 +795,7 @@ function Signup() {
             ═══════════════════════════════════════════════════════ */}
             {step === "email-form" && (
               <>
-                <div style={{ marginBottom: "var(--fs-xl, 24px)" }}>
+                <div style={{ marginBottom: "24px" }}>
                   <h1 style={{
                     margin: "0 0 6px", fontSize: isMobile ? "22px" : "26px",
                     fontWeight: 900, color: "var(--text-main)", letterSpacing: "-0.3px",
@@ -860,15 +860,15 @@ function Signup() {
                     <select value={emailRole} onChange={(e) => setEmailRole(e.target.value)}
                       style={{
                         width: "100%", boxSizing: "border-box", padding: "12px 14px",
-                        borderRadius: "var(--fs-xs, 12px)", border: "2px solid var(--border, #e2e8f0)",
+                        borderRadius: "12px", border: "1.5px solid var(--border-strong)",
                         background: "var(--bg-card, #fff)", color: "var(--text-main)",
                         fontSize: "14px", fontWeight: 500, outline: "none", transition: "border-color 0.2s",
                       }}
                       onFocus={(e) => e.target.style.borderColor = "#dfb453"}
                       onBlur={(e) => e.target.style.borderColor = "var(--border, #e2e8f0)"}
                     >
-                      <option value="user">👤 Customer (Book Services)</option>
-                      <option value="worker">🛠️ Service Provider (Offer Services)</option>
+                      <option value="user">Customer (Book Services)</option>
+                      <option value="worker">Service Provider (Offer Services)</option>
                     </select>
                   </div>
 
@@ -881,7 +881,7 @@ function Signup() {
                         <select value={emailProfession} onChange={(e) => setEmailProfession(e.target.value)}
                           style={{
                             width: "100%", boxSizing: "border-box", padding: "12px 14px",
-                            borderRadius: "var(--fs-xs, 12px)", border: "2px solid var(--border, #e2e8f0)",
+                            borderRadius: "12px", border: "1.5px solid var(--border-strong)",
                             background: "var(--bg-card, #fff)", color: "var(--text-main)",
                             fontSize: "14px", fontWeight: 500, outline: "none", transition: "border-color 0.2s",
                           }}
@@ -909,8 +909,7 @@ function Signup() {
                     style={{
                       padding: "14px", fontSize: "15px", fontWeight: 700, marginTop: "4px",
                       width: "100%", border: "none", borderRadius: "14px",
-                      background: "linear-gradient(135deg, #dfb453 0%, #f1a829 100%)",
-                      color: "white", cursor: isLoading ? "not-allowed" : "pointer",
+                      background: "var(--accent)", color: "#1c1917", cursor: isLoading ? "not-allowed" : "pointer",
                       boxShadow: "0 8px 28px rgba(223, 180, 83, 0.3)",
                       transition: "all 0.3s ease", letterSpacing: "0.3px",
                       opacity: isLoading ? 0.7 : 1,
@@ -951,7 +950,7 @@ function Signup() {
         backgroundColor: "var(--bg-card)", borderTop: "1px solid var(--border)",
         fontWeight: 500,
       }}>
-        © 2026 Workzy Inc. All rights reserved. Made with ❤️ by PS-152 Team.
+        © 2026 Workzy Inc. All rights reserved. Made with <FaHeart aria-label="care" size={12} style={{ color: "var(--danger)", verticalAlign: "-1px", margin: "0 2px" }} /> by PS-152 Team.
       </footer>
 
       <style>{`

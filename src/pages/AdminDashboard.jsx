@@ -2,6 +2,8 @@ import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import { use3dTilt } from "../utils/use3dTilt";
+import { getAuthHeaders, getLocalYMD, parsePrice, toStringArray, isOfferOrPlanActiveLocal } from "../utils/common";
+import { FaChartBar, FaCalendarAlt, FaTools, FaHardHat, FaUser, FaExclamationTriangle, FaTag, FaMoneyBillWave, FaBalanceScale, FaClock, FaBell, FaShieldAlt, FaUserShield, FaCircle } from "react-icons/fa";
 import SecurityLogs from "../components/SecurityLogs";
 import L from "leaflet";
 import { MapContainer, TileLayer, Marker, Popup, useMap } from "react-leaflet";
@@ -193,65 +195,89 @@ function AdminDashboard() {
   const paginatedAdminBookings = filteredAdminBookings.slice((bookingAdminPage - 1) * bookingsAdminPerPage, bookingAdminPage * bookingsAdminPerPage);
 
   const syncAdminStore = async () => {
-    // Stop reliance on static dummy stores and continuously pulse the real cloud!
+    const headers = getAuthHeaders();
     try {
-       const wResp = await fetch("/api/workers?adminView=true");
-       if (wResp.ok) setWorkers(await wResp.json());
+      const [wResp, bResp, cResp, pResp, oResp, tResp, uResp, nResp, odResp] = await Promise.all([
+        fetch("/api/workers?adminView=true", { headers }),
+        fetch("/api/bookings", { headers }),
+        fetch("/api/complaints", { headers }),
+        fetch("/api/plans?adminView=true", { headers }),
+        fetch("/api/offers?adminView=true", { headers }),
+        fetch("/api/transactions", { headers }),
+        fetch("/api/users?role=user", { headers }),
+        fetch("/api/notifications?role=admin", { headers }),
+        fetch("/api/bookings/overdue", { headers }),
+      ]);
 
-       let bData = [];
-       const bResp = await fetch("/api/bookings");
-       if (bResp.ok) {
-           bData = await bResp.json();
-           setLiveRealTimeBookings(bData);
-           setBookings(bData);
-       }
-       const cResp = await fetch("/api/complaints");
-       if (cResp.ok) setComplaints(await cResp.json());
-       const pResp = await fetch("/api/plans");
-       if (pResp.ok) setAdminPlans(await pResp.json());
-       const oResp = await fetch("/api/offers");
-       if (oResp.ok) setAdminOffers(await oResp.json());
-       const tResp = await fetch("/api/transactions");
-       if (tResp.ok) setTransactions(await tResp.json());
-       const uResp = await fetch("/api/users?role=user");
-       if (uResp.ok) {
-           const usersData = await uResp.json();
-           // Map from backend schema to frontend display expectations seamlessly
-           setCustomers(usersData.map(u => {
-               const customerBookings = bData.filter(b => b.customer_id === u._id);
-               return {
-                   id: u._id,
-                   name: u.name,
-                   email: u.email,
-                   phone: u.phone || "N/A",
-                   status: u.status || "Active",
-                   walletBalance: u.walletBalance !== undefined ? u.walletBalance : 1000,
-                   bookings: customerBookings.length,
-                   subscriptions: u.subscriptions || []
-               };
-           }));
-       }
+      if (wResp.ok) {
+        const wData = await wResp.json();
+        if (Array.isArray(wData)) setWorkers(wData);
+      }
 
-        const nResp = await fetch("/api/notifications?role=admin");
-        if (nResp.ok) {
-            const nData = await nResp.json();
-            setAdminNotifications(nData.filter(n => n.type === "emergency" || n.title.includes("SOS")));
+      let bData = [];
+      if (bResp.ok) {
+        const parsedB = await bResp.json();
+        if (Array.isArray(parsedB)) {
+          bData = parsedB;
+          setLiveRealTimeBookings(bData);
+          setBookings(bData);
         }
-
-        // Fetch overdue bookings (Started > 24h without completion)
-        const odResp = await fetch("/api/bookings/overdue");
-        if (odResp.ok) {
-           const odData = await odResp.json();
-           setOverdueBookings(odData);
-        } else {
-           // Fallback: compute from all bookings client-side
-           const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-           const fallbackOverdue = (liveRealTimeBookings || []).filter(b => 
-             b.status === "Started" && new Date(b.updatedAt || b.createdAt) < oneDayAgo
-           );
-           setOverdueBookings(fallbackOverdue);
+      }
+      if (cResp.ok) {
+        const cData = await cResp.json();
+        if (Array.isArray(cData)) setComplaints(cData);
+      }
+      if (pResp.ok) {
+        const pData = await pResp.json();
+        if (Array.isArray(pData)) setAdminPlans(pData);
+      }
+      if (oResp.ok) {
+        const oData = await oResp.json();
+        if (Array.isArray(oData)) setAdminOffers(oData);
+      }
+      if (tResp.ok) {
+        const tData = await tResp.json();
+        if (Array.isArray(tData)) setTransactions(tData);
+      }
+      if (uResp.ok) {
+        const usersData = await uResp.json();
+        if (Array.isArray(usersData)) {
+          setCustomers(usersData.map(u => {
+            const customerBookings = bData.filter(b => String(b.customer_id) === String(u._id));
+            return {
+              id: u._id,
+              name: u.name,
+              email: u.email,
+              phone: u.phone || "N/A",
+              status: u.status || "Active",
+              walletBalance: typeof u.walletBalance === "number" ? u.walletBalance : parsePrice(u.walletBalance, 0),
+              bookings: customerBookings.length,
+              subscriptions: Array.isArray(u.subscriptions) ? u.subscriptions : []
+            };
+          }));
         }
-    } catch(err) { console.error("Background sync fail", err); }
+      }
+
+      if (nResp.ok) {
+        const nData = await nResp.json();
+        if (Array.isArray(nData)) {
+          setAdminNotifications(nData.filter(n => n && (n.type === "emergency" || String(n.title || "").includes("SOS"))));
+        }
+      }
+
+      if (odResp.ok) {
+        const odData = await odResp.json();
+        if (Array.isArray(odData)) setOverdueBookings(odData);
+      } else {
+        const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
+        const fallbackOverdue = bData.filter(b => {
+          if (b.status !== "Started") return false;
+          const ref = new Date(b.startedAt || b.updatedAt || b.createdAt);
+          return !Number.isNaN(ref.getTime()) && ref.getTime() < oneDayAgo;
+        });
+        setOverdueBookings(fallbackOverdue);
+      }
+    } catch (err) { console.error("Background sync fail", err); }
   };
 
   useEffect(() => {
@@ -264,7 +290,7 @@ function AdminDashboard() {
 
     const fetchCloudBookings = async () => {
        try {
-          const resp = await fetch("/api/bookings");
+          const resp = await fetch("/api/bookings", { headers: getAuthHeaders() });
           if (resp.ok) {
              const data = await resp.json();
              setLiveRealTimeBookings(data);
@@ -273,7 +299,7 @@ function AdminDashboard() {
     };
     const fetchCloudWorkers = async () => {
        try {
-          const resp = await fetch("/api/workers?adminView=true");
+          const resp = await fetch("/api/workers?adminView=true", { headers: getAuthHeaders() });
           if (resp.ok) {
              const data = await resp.json();
              setWorkers(data);
@@ -305,56 +331,58 @@ function AdminDashboard() {
   useEffect(() => {
     if (!hasActiveSos) return;
     
-    // Play Web Audio siren sound
-    let audioCtx;
-    let alarmInterval;
-    
+    // Play Web Audio siren sound (reuse single AudioContext to prevent handle leaks!)
+    let audioCtx = null;
+    let alarmInterval = null;
+    try {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    } catch {
+      return;
+    }
+
     const playSiren = () => {
       try {
-        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-        
+        if (!audioCtx || audioCtx.state === "closed") return;
+        if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+
         const osc = audioCtx.createOscillator();
         const gainNode = audioCtx.createGain();
-        
+
         osc.type = "sine";
-        osc.frequency.setValueAtTime(440, audioCtx.currentTime); // A4
-        osc.frequency.linearRampToValueAtTime(880, audioCtx.currentTime + 0.5); // A5 (upward sweep)
-        
+        osc.frequency.setValueAtTime(440, audioCtx.currentTime);
+        osc.frequency.linearRampToValueAtTime(880, audioCtx.currentTime + 0.5);
+
         gainNode.gain.setValueAtTime(0.08, audioCtx.currentTime);
         gainNode.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.8);
-        
+
         osc.connect(gainNode);
         gainNode.connect(audioCtx.destination);
-        
+
         osc.start();
         osc.stop(audioCtx.currentTime + 0.8);
-      } catch(e) { console.error("Web Audio alert blocked by browser autocomplete", e); }
+      } catch (e) { console.error("Web Audio alert blocked by browser autoplay", e); }
     };
-    
-    // Trigger every 2.5 seconds
+
     playSiren();
     alarmInterval = setInterval(playSiren, 2500);
-    
+
     return () => {
       if (alarmInterval) clearInterval(alarmInterval);
-      if (audioCtx) audioCtx.close().catch(() => {});
+      if (audioCtx && audioCtx.state !== "closed") audioCtx.close().catch(() => {});
     };
   }, [hasActiveSos]);
 
   const getCustomerSpent = (customerName) => {
-    const customerTransactions = transactions.filter(t => t.customer && t.customer.toLowerCase() === customerName.toLowerCase());
-    const liveSum = customerTransactions.reduce((sum, t) => sum + (t.amount || 0), 0);
-    if (liveSum > 0) return `₹${liveSum}`;
-    if (customerName === "Harsha Vardhan") return "₹5,400";
-    if (customerName === "Amit Khanna") return "₹1,800";
-    if (customerName === "Anjali Sen") return "₹3,200";
-    return "₹0";
+    const target = String(customerName || "").toLowerCase();
+    const customerTransactions = transactions.filter(t => t.customer && String(t.customer).toLowerCase() === target);
+    const liveSum = customerTransactions.reduce((sum, t) => sum + parsePrice(t.amount, 0), 0);
+    return `₹${Math.round(liveSum * 100) / 100}`;
   };
 
   const handleDeleteCustomer = async (id, name) => {
     if (window.confirm(`Are you sure you want to permanently delete customer account "${name}"? This is destructive and irreversible.`)) {
       try {
-         const resp = await fetch(`/api/users/${id}`, { method: "DELETE" });
+         const resp = await fetch(`/api/users/${id}`, { method: "DELETE", headers: getAuthHeaders() });
          if (!resp.ok) throw new Error("Server rejected request");
          
          setCustomers(customers.filter(c => c.id !== id));
@@ -466,7 +494,7 @@ function AdminDashboard() {
     setServices([...services, newSvc]);
     setNewServiceName("");
     setNewServiceIcon("");
-    alert("New service successfully added! 🚀");
+    alert("New service successfully added!");
   };
 
   // Remove Service Handler
@@ -500,7 +528,7 @@ function AdminDashboard() {
     setServices(updated);
     setNewSubName("");
     setNewSubIcon("");
-    alert("New sub-service category successfully added! 🌟");
+    alert("New sub-service category successfully added!");
   };
 
   // Remove Sub-Service Handler
@@ -553,12 +581,12 @@ function AdminDashboard() {
     
     const newStatus = worker.status === "Active" ? "Blocked" : "Active";
     try {
-       await fetch(`/api/workers/${id}`, {
+       const resp = await fetch(`/api/workers/${id}`, {
          method: "PATCH",
-         headers: { "Content-Type": "application/json" },
+         headers: getAuthHeaders(),
          body: JSON.stringify({ status: newStatus })
        });
-       
+       if (!resp.ok) throw new Error("Status update rejected");
        setWorkers(workers.map(w => w._id === id ? { ...w, status: newStatus } : w));
        alert(`Worker "${worker.name}" has been ${newStatus} globally!`);
     } catch(err) { alert("Cloud update failed"); }
@@ -570,12 +598,12 @@ function AdminDashboard() {
     if (!worker) return;
     
     const newPrice = window.prompt(`Enter new base rate for "${worker.name}" (Current: ₹${currentPrice || 0}):`, currentPrice);
-    if (!newPrice || isNaN(newPrice)) return;
+    if (!newPrice || isNaN(newPrice) || Number(newPrice) <= 0) return;
     
     try {
        const resp = await fetch(`/api/workers/${id}`, {
          method: "PATCH",
-         headers: { "Content-Type": "application/json" },
+         headers: getAuthHeaders(),
          body: JSON.stringify({ price: Number(newPrice) })
        });
        if (!resp.ok) throw new Error("Price patch failed");
@@ -589,9 +617,11 @@ function AdminDashboard() {
   const handleRemoveWorker = async (id, name) => {
     if (window.confirm(`Are you sure you want to permanently delete worker "${name}"? This cannot be undone.`)) {
        try {
-          await fetch(`/api/workers/${id}`, {
-            method: "DELETE"
+          const resp = await fetch(`/api/workers/${id}`, {
+            method: "DELETE",
+            headers: getAuthHeaders()
           });
+          if (!resp.ok) throw new Error("Delete rejected");
           setWorkers(workers.filter(w => w._id !== id));
           alert(`Worker "${name}" has been completely removed from the system.`);
        } catch(err) { alert("Cloud delete failed."); }
@@ -620,10 +650,11 @@ function AdminDashboard() {
        const amount = Number(refundAmount) || 0;
        const resp = await fetch(`/api/complaints/${refundModal.complaintId}/resolve`, {
           method: "PATCH",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthHeaders(),
           body: JSON.stringify({ verdict: refundModal.verdict, refundAmount: amount })
        });
-       if (!resp.ok) throw new Error("Server rejected patch.");
+       const data = await resp.json().catch(() => ({}));
+       if (!resp.ok) throw new Error(data.error || "Server rejected patch.");
        
        alert(`⚖️ DECISION RECORDED!\nComplaint resolved as ${refundModal.verdict}. ${amount > 0 ? `₹${amount} refund issued to customer.` : 'No refund issued.'}`);
        setRefundModal(null);
@@ -688,7 +719,7 @@ function AdminDashboard() {
 
     liveRealTimeBookings.forEach(b => {
       if (!b.time) return;
-      const match = b.time.match(/(\d+):(\d+)\s*(AM|PM)/i);
+      const match = String(b.time).match(/(\d+)(?::(\d+))?\s*(AM|PM)/i);
       if (!match) return;
 
       let hours = parseInt(match[1], 10);
@@ -754,18 +785,18 @@ function AdminDashboard() {
         >
 
           {[
-            { id: "overview", name: "Overview & Revenue", icon: "📊" },
-            { id: "bookings", name: `All Bookings (${liveRealTimeBookings.length})`, icon: "📅" },
-            { id: "services", name: "Manage Services", icon: "🛠️" },
-            { id: "workers", name: "Manage Workers", icon: "👷" },
-            { id: "customers", name: "Manage Customers", icon: "👤" },
-            { id: "complaints", name: `Complaints (${complaints.filter(c => c.status === "Under Review" || c.admin_verdict === "Pending").length})`, icon: "⚠️" },
-            { id: "plans-offers", name: "Manage Plans & Offers", icon: "🏷️" },
-            { id: "escrow-payouts", name: "Escrow Payouts 💰", icon: "💸" },
-            { id: "cancellation-refunds", name: `Cancellation Refunds (${liveRealTimeBookings.filter(b => b.status === "Cancellation Pending").length})`, icon: "⚖️" },
-            { id: "overdue-jobs", name: `Overdue Jobs (${overdueBookings.length})`, icon: "⏰" },
-            { id: "sos-alerts", name: `SOS Alerts 🚨 (${adminNotifications.filter(n => !n.is_read).length})`, icon: "🆘" },
-            { id: "security-audit", name: "Security Audit Logs 🛡️", icon: "🛡️" }
+            { id: "overview", name: "Overview & Revenue", icon: <FaChartBar size={14} /> },
+            { id: "bookings", name: `All Bookings (${liveRealTimeBookings.length})`, icon: <FaCalendarAlt size={14} /> },
+            { id: "services", name: "Manage Services", icon: <FaTools size={14} /> },
+            { id: "workers", name: "Manage Workers", icon: <FaHardHat size={14} /> },
+            { id: "customers", name: "Manage Customers", icon: <FaUser size={14} /> },
+            { id: "complaints", name: `Complaints (${complaints.filter(c => c.status === "Under Review" || c.admin_verdict === "Pending").length})`, icon: <FaExclamationTriangle size={14} /> },
+            { id: "plans-offers", name: "Manage Plans & Offers", icon: <FaTag size={14} /> },
+            { id: "escrow-payouts", name: "Escrow Payouts", icon: <FaMoneyBillWave size={14} /> },
+            { id: "cancellation-refunds", name: `Cancellation Refunds (${liveRealTimeBookings.filter(b => b.status === "Cancellation Pending").length})`, icon: <FaBalanceScale size={14} /> },
+            { id: "overdue-jobs", name: `Overdue Jobs (${overdueBookings.length})`, icon: <FaClock size={14} /> },
+            { id: "sos-alerts", name: `SOS Alerts (${adminNotifications.filter(n => !n.is_read).length})`, icon: <FaBell size={14} /> },
+            { id: "security-audit", name: "Security Audit Logs", icon: <FaShieldAlt size={14} /> }
           ].map((tab) => (
             <button
               key={tab.id}
@@ -773,7 +804,7 @@ function AdminDashboard() {
               style={{
                 display: "flex",
                 alignItems: "center",
-                gap: "var(--fs-xs, 12px)",
+                gap: "12px",
                 padding: "12px 16px",
                 width: "100%",
                 borderRadius: "10px",
@@ -810,14 +841,14 @@ function AdminDashboard() {
         <div style={{ flex: 1, padding: "32px 40px", backgroundColor: "var(--bg-main)", color: "var(--text-main)" }}>
 
           {/* Admin Control Panel Banner */}
-          <div className="greeting-banner" style={{ marginBottom: "var(--fs-xl, 24px)" }}>
+          <div className="greeting-banner" style={{ marginBottom: "24px" }}>
             <div>
-              <h2>👑 Admin Control Panel</h2>
+              <h2><FaUserShield size={20} style={{ marginRight: 8, verticalAlign: "-3px" }} />Admin Control Panel</h2>
               <p>Monitor and manage all platform operations across users, workers, and finances</p>
             </div>
             <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
-              <span className="greeting-badge">👤 {adminName}</span>
-              <span className="greeting-badge">🟢 System Active</span>
+              <span className="greeting-badge" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><FaUser size={11} /> {adminName}</span>
+              <span className="greeting-badge" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><FaCircle size={8} style={{ color: "var(--success)" }} /> System Active</span>
             </div>
           </div>
           
@@ -826,7 +857,7 @@ function AdminDashboard() {
               backgroundColor: "var(--danger)",
               color: "white",
               padding: "16px 24px",
-              borderRadius: "var(--fs-xs, 12px)",
+              borderRadius: "12px",
               marginBottom: "30px",
               display: "flex",
               justifyContent: "space-between",
@@ -835,7 +866,7 @@ function AdminDashboard() {
               boxShadow: "0 10px 20px rgba(239, 68, 68, 0.3)",
               fontFamily: "'Outfit', sans-serif"
             }}>
-              <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)" }}>
+              <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
                 <span style={{ fontSize: "28px", animation: "pulse 0.5s infinite" }}>🚨</span>
                 <div>
                   <strong style={{ fontSize: "16px", textTransform: "uppercase" }}>CRITICAL WORKER SOS EMERGENCY SIGNAL DETECTED!</strong>
@@ -875,28 +906,28 @@ function AdminDashboard() {
           {activeTab === "overview" && (
             <div>
               <div className="section-header">
-                <h2>📊 System Overview & Revenue</h2>
+                <h2><FaChartBar size={18} style={{ color: "var(--primary)", marginRight: 8, verticalAlign: "-2px" }} />System Overview & Revenue</h2>
                 <p>Live metrics across all bookings, workers, customers and payments</p>
               </div>
 
               {/* Stats Card Grid */}
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: "20px", marginBottom: "36px" }}>
-                <div ref={revenueCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "var(--fs-xl, 24px)", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid #6366f1", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+                <div ref={revenueCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "24px", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid #6366f1", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                   <span style={{ fontSize: "11px", color: "var(--text-secondary)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em" }}>Total Revenue</span>
-                  <h2 style={{ margin: "8px 0 2px 0", fontSize: "30px", fontWeight: 800, color: "#6366f1" }}>₹{Number(totalRevenue).toFixed(0)}</h2>
+                  <h2 style={{ margin: "8px 0 2px 0", fontSize: "30px", fontWeight: 800, color: "var(--primary)" }}>₹{Math.round(Number(totalRevenue) || 0).toLocaleString("en-IN")}</h2>
                   <p style={{ margin: 0, fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", fontWeight: 500 }}>All payment transactions processed</p>
                 </div>
-                <div ref={averageCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "var(--fs-xl, 24px)", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid var(--success)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+                <div ref={averageCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "24px", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid var(--success)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                   <span style={{ fontSize: "11px", color: "var(--text-secondary)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em" }}>Avg Booking Value</span>
                   <h2 style={{ margin: "8px 0 2px 0", fontSize: "30px", fontWeight: 800, color: "var(--success)" }}>₹{averageBookingValue.toFixed(0)}</h2>
                   <p style={{ margin: 0, fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", fontWeight: 500 }}>Average revenue per service booking</p>
                 </div>
-                <div ref={workersCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "var(--fs-xl, 24px)", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid #f59e0b", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+                <div ref={workersCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "24px", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid #f59e0b", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                   <span style={{ fontSize: "11px", color: "var(--text-secondary)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em" }}>Registered Workers</span>
                   <h2 style={{ margin: "8px 0 2px 0", fontSize: "30px", fontWeight: 800, color: "var(--text-main)" }}>{workers.length}</h2>
                   <p style={{ margin: 0, fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", fontWeight: 500 }}>{workers.filter(w => w.status === "Active").length} currently active / online</p>
                 </div>
-                <div ref={customersCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "var(--fs-xl, 24px)", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid var(--danger)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+                <div ref={customersCardRef} style={{ backgroundColor: "var(--bg-card)", padding: "24px", borderRadius: "14px", border: "1.5px solid var(--border-color)", borderLeft: "4px solid var(--danger)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                   <span style={{ fontSize: "11px", color: "var(--text-secondary)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.06em" }}>Registered Customers</span>
                   <h2 style={{ margin: "8px 0 2px 0", fontSize: "30px", fontWeight: 800, color: "var(--text-main)" }}>{customers.length}</h2>
                   <p style={{ margin: 0, fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", fontWeight: 500 }}>Total user accounts on platform</p>
@@ -916,7 +947,7 @@ function AdminDashboard() {
                 }}
               >
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
-                  <h3 style={{ margin: 0, fontSize: "18px", fontWeight: 850, color: "var(--text-main)" }}>
+                  <h3 style={{ margin: 0, fontSize: "18px", fontWeight: 800, color: "var(--text-main)" }}>
                     📦 Consolidated Bookings & Orders Analytics
                   </h3>
                   <span style={{ fontSize: "13px", color: "var(--text-muted)", fontWeight: 700 }}>
@@ -924,7 +955,7 @@ function AdminDashboard() {
                   </span>
                 </div>
                 <p style={{ margin: 0, fontSize: "13px", color: "var(--text-muted)" }}>
-                  Real-time status metrics distribution across the platforms booking ledger
+                  Real-time status metrics distribution across the platform booking ledger
                 </p>
 
                 {/* Segmented Progress Bar */}
@@ -944,31 +975,31 @@ function AdminDashboard() {
 
                       {/* Legend / Metrics Grid */}
                       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "16px" }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)", padding: "12px 16px", backgroundColor: "rgba(16, 185, 129, 0.05)", borderRadius: "10px", borderLeft: "4px solid var(--success)" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "12px", padding: "12px 16px", backgroundColor: "rgba(16, 185, 129, 0.05)", borderRadius: "10px", borderLeft: "4px solid var(--success)" }}>
                           <span style={{ fontSize: "20px" }}>🟢</span>
                           <div>
                             <div style={{ fontSize: "11px", color: "var(--success)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.5px" }}>Completed</div>
-                            <div style={{ fontSize: "18px", fontWeight: 850, color: "var(--text-main)", marginTop: "2px" }}>
+                            <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--text-main)", marginTop: "2px" }}>
                               {completedBookingsCount} <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", fontWeight: 600 }}>({compPct}%)</span>
                             </div>
                           </div>
                         </div>
 
-                        <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)", padding: "12px 16px", backgroundColor: "rgba(245, 158, 11, 0.05)", borderRadius: "10px", borderLeft: "4px solid #f59e0b" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "12px", padding: "12px 16px", backgroundColor: "rgba(245, 158, 11, 0.05)", borderRadius: "10px", borderLeft: "4px solid #f59e0b" }}>
                           <span style={{ fontSize: "20px" }}>🟡</span>
                           <div>
                             <div style={{ fontSize: "11px", color: "var(--warning)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.5px" }}>Pending</div>
-                            <div style={{ fontSize: "18px", fontWeight: 850, color: "var(--text-main)", marginTop: "2px" }}>
+                            <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--text-main)", marginTop: "2px" }}>
                               {pendingBookingsCount} <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", fontWeight: 600 }}>({pendPct}%)</span>
                             </div>
                           </div>
                         </div>
 
-                        <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)", padding: "12px 16px", backgroundColor: "rgba(239, 68, 68, 0.05)", borderRadius: "10px", borderLeft: "4px solid var(--danger)" }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: "12px", padding: "12px 16px", backgroundColor: "rgba(239, 68, 68, 0.05)", borderRadius: "10px", borderLeft: "4px solid var(--danger)" }}>
                           <span style={{ fontSize: "20px" }}>🔴</span>
                           <div>
                             <div style={{ fontSize: "11px", color: "var(--danger)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.5px" }}>Cancelled</div>
-                            <div style={{ fontSize: "18px", fontWeight: 850, color: "var(--text-main)", marginTop: "2px" }}>
+                            <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--text-main)", marginTop: "2px" }}>
                               {cancelledBookingsCount} <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", fontWeight: 600 }}>({cancPct}%)</span>
                             </div>
                           </div>
@@ -1004,10 +1035,10 @@ function AdminDashboard() {
                 const categoryColors = ["var(--secondary)", "var(--primary)", "var(--success)"];
 
                 return (
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: "25px", marginBottom: "40px" }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "25px", marginBottom: "40px" }}>
                     
                     {/* Glowing Multi-Colored SVG Line Graph */}
-                    <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+                    <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                       <h3 style={{ margin: "0 0 8px 0", fontSize: "18px", fontWeight: 800, color: "var(--text-main)" }}>📈 Revenue Growth Trend</h3>
                       <p style={{ margin: "0 0 24px 0", fontSize: "13px", color: "var(--text-muted)" }}>Cumulative system transaction volume over time</p>
                       
@@ -1058,7 +1089,7 @@ function AdminDashboard() {
                         </svg>
                       </div>
                       
-                      <div style={{ display: "flex", justifyContent: "space-between", marginTop: "var(--fs-xs, 12px)", fontSize: "11px", color: "var(--text-muted)", fontWeight: 700 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", marginTop: "12px", fontSize: "11px", color: "var(--text-muted)", fontWeight: 700 }}>
                         {chartPts.map((pt, idx) => (
                           <span key={idx}>{pt.label}{idx === 4 ? " (LIVE)" : ""}</span>
                         ))}
@@ -1066,7 +1097,7 @@ function AdminDashboard() {
                     </div>
 
                     {/* SVG Segmented Donut Chart */}
-                    <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)", display: "flex", flexDirection: "column" }}>
+                    <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)", display: "flex", flexDirection: "column" }}>
                       <h3 style={{ margin: "0 0 8px 0", fontSize: "18px", fontWeight: 800, color: "var(--text-main)" }}>🍩 Booking Category Split</h3>
                       <p style={{ margin: "0 0 24px 0", fontSize: "13px", color: "var(--text-muted)" }}>Order volume distribution by top categories</p>
                       
@@ -1099,7 +1130,7 @@ function AdminDashboard() {
                           </svg>
                           <div style={{ position: "absolute", textAlign: "center" }}>
                             <h4 style={{ margin: 0, fontSize: "20px", fontWeight: 900, color: "var(--text-main)" }}>{bookings.length}</h4>
-                            <p style={{ margin: 0, fontSize: "9px", color: "var(--text-muted)", fontWeight: 700, textTransform: "uppercase" }}>Total Jobs</p>
+                            <p style={{ margin: 0, fontSize: "11px", color: "var(--text-muted)", fontWeight: 700, textTransform: "uppercase" }}>Total Jobs</p>
                           </div>
                         </div>
 
@@ -1116,7 +1147,7 @@ function AdminDashboard() {
                     </div>
 
                     {/* Peak Bookings CSS Progress Bars */}
-                    <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+                    <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                       <h3 style={{ margin: "0 0 8px 0", fontSize: "18px", fontWeight: 800, color: "var(--text-main)" }}>⏱️ Peak Booking Hours</h3>
                       <p style={{ margin: "0 0 24px 0", fontSize: "13px", color: "var(--text-muted)" }}>Hourly request analysis and resource loads</p>
                       
@@ -1146,34 +1177,34 @@ function AdminDashboard() {
               })()}
 
               {/* Transactions Table */}
-              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                 <h3 style={{ margin: "0 0 20px 0", fontSize: "18px", fontWeight: 800, color: "var(--text-main)" }}>Recent Payment Transactions</h3>
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                   <thead>
                     <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-main)" }}>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Transaction ID</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Customer</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Professional</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Service</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Date</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Amount</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Status</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Transaction ID</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Customer</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Professional</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Service</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Date</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Amount</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Status</th>
                     </tr>
                   </thead>
                   <tbody>
                     {transactions.map((t) => (
                       <tr key={t._id || t.id} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: "bold" }}>
+                        <td style={{ padding: "12px", fontWeight: "bold" }}>
                           {t._id ? `#${t._id.substring(t._id.length - 8).toUpperCase()}` : t.id || "N/A"}
                         </td>
-                        <td style={{ padding: "var(--fs-xs, 12px)" }}>{t.customer}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)" }}>{t.worker}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)" }}>{t.service}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)" }}>
+                        <td style={{ padding: "12px" }}>{t.customer}</td>
+                        <td style={{ padding: "12px" }}>{t.worker}</td>
+                        <td style={{ padding: "12px" }}>{t.service}</td>
+                        <td style={{ padding: "12px" }}>
                           {t.createdAt ? new Date(t.createdAt).toLocaleDateString() : t.date || "N/A"}
                         </td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800, color: "var(--primary)" }}>₹{t.amount}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)" }}>
+                        <td style={{ padding: "12px", fontWeight: 800, color: "var(--primary)" }}>₹{t.amount}</td>
+                        <td style={{ padding: "12px" }}>
                           <span
                             style={{
                               padding: "4px 8px",
@@ -1198,7 +1229,7 @@ function AdminDashboard() {
           {/* TAB: ALL BOOKINGS MONITOR & MANAGEMENT */}
           {activeTab === "bookings" && (
             <div className="fade-in">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--fs-xl, 24px)", flexWrap: "wrap", gap: "16px" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px", flexWrap: "wrap", gap: "16px" }}>
                 <div>
                   <h2 style={{ margin: "0 0 6px", fontSize: "28px", fontWeight: 800, color: "var(--text-main)" }}>
                     📅 All Service Bookings Management
@@ -1227,7 +1258,7 @@ function AdminDashboard() {
                   border: "1.5px solid var(--border-color)",
                   borderRadius: "14px",
                   padding: "20px 24px",
-                  marginBottom: "var(--fs-xl, 24px)",
+                  marginBottom: "24px",
                   boxShadow: "0 4px 12px rgba(0,0,0,0.03)",
                   display: "flex",
                   gap: "16px",
@@ -1286,10 +1317,10 @@ function AdminDashboard() {
               </div>
 
               {/* Bookings Ledger Table */}
-              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "14px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 16px rgba(0,0,0,0.04)", padding: "var(--fs-xl, 24px)", overflowX: "auto" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "14px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 16px rgba(0,0,0,0.04)", padding: "24px", overflowX: "auto" }}>
                 {filteredAdminBookings.length === 0 ? (
                   <div style={{ textAlign: "center", padding: "48px 20px", color: "var(--text-muted)" }}>
-                    <div style={{ fontSize: "42px", marginBottom: "var(--fs-xs, 12px)" }}>📋</div>
+                    <div style={{ fontSize: "42px", marginBottom: "12px" }}>📋</div>
                     <h3 style={{ margin: "0 0 6px", color: "var(--text-main)", fontWeight: 700 }}>No bookings found</h3>
                     <p style={{ margin: 0, fontSize: "14px" }}>Try adjusting your search query or status filter.</p>
                   </div>
@@ -1405,7 +1436,7 @@ function AdminDashboard() {
                     </table>
 
                     {totalAdminBookingPages > 1 && (
-                      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "14px", marginTop: "var(--fs-xl, 24px)" }}>
+                      <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "14px", marginTop: "24px" }}>
                         <button
                           onClick={() => setBookingAdminPage(p => Math.max(1, p - 1))}
                           disabled={bookingAdminPage === 1}
@@ -1442,7 +1473,7 @@ function AdminDashboard() {
 
               <div style={{ display: "grid", gridTemplateColumns: "300px 1fr", gap: "30px", alignItems: "start" }}>
                 {/* Form to add service */}
-                <div style={{ backgroundColor: "var(--bg-card)", padding: "var(--fs-xl, 24px)", borderRadius: "var(--fs-xs, 12px)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
+                <div style={{ backgroundColor: "var(--bg-card)", padding: "24px", borderRadius: "12px", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
                   <h3 style={{ margin: "0 0 16px 0", fontSize: "16px", fontWeight: 700, color: "var(--text-main)" }}>Add New Service</h3>
                   <form onSubmit={handleAddService} style={{ display: "flex", flexDirection: "column", gap: "16px" }}>
                     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -1452,7 +1483,7 @@ function AdminDashboard() {
                         placeholder="e.g. Gardening"
                         value={newServiceName}
                         onChange={(e) => setNewServiceName(e.target.value)}
-                        style={{ width: "100%", boxSizing: "border-box", padding: "10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                        style={{ width: "100%", boxSizing: "border-box", padding: "10px", borderRadius: "6px", border: "1px solid var(--border-strong)" }}
                       />
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -1462,7 +1493,7 @@ function AdminDashboard() {
                         placeholder="e.g. 🏡"
                         value={newServiceIcon}
                         onChange={(e) => setNewServiceIcon(e.target.value)}
-                        style={{ width: "100%", boxSizing: "border-box", padding: "10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                        style={{ width: "100%", boxSizing: "border-box", padding: "10px", borderRadius: "6px", border: "1px solid var(--border-strong)" }}
                       />
                     </div>
                     <button
@@ -1471,7 +1502,7 @@ function AdminDashboard() {
                         backgroundColor: "var(--primary)",
                         color: "white",
                         border: "none",
-                        padding: "var(--fs-xs, 12px)",
+                        padding: "12px",
                         borderRadius: "6px",
                         fontWeight: "bold",
                         cursor: "pointer",
@@ -1484,7 +1515,7 @@ function AdminDashboard() {
                 </div>
 
                 {/* Active Services Grid */}
-                <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
+                <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
                   <h3 style={{ margin: "0 0 20px 0", fontSize: "18px", fontWeight: 800, color: "var(--text-main)" }}>Active Service Offerings</h3>
                   <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(180px, 1fr))", gap: "16px" }}>
                     {services.map((svc) => (
@@ -1500,7 +1531,7 @@ function AdminDashboard() {
                         }}
                       >
                         <div style={{ fontSize: "36px", marginBottom: "8px" }}>{svc.icon}</div>
-                        <div style={{ fontWeight: 700, color: "var(--text-main)", fontSize: "14px", marginBottom: "var(--fs-xs, 12px)" }}>{svc.name}</div>
+                        <div style={{ fontWeight: 700, color: "var(--text-main)", fontSize: "14px", marginBottom: "12px" }}>{svc.name}</div>
                         <button
                           onClick={() => handleRemoveService(svc.id)}
                           style={{
@@ -1532,7 +1563,7 @@ function AdminDashboard() {
                         <select 
                           value={selectedMainSvc} 
                           onChange={(e) => setSelectedMainSvc(e.target.value)}
-                          style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid #cbd5e1", backgroundColor: "var(--bg-card)", fontWeight: "bold" }}
+                          style={{ padding: "8px 12px", borderRadius: "8px", border: "1px solid var(--border-strong)", backgroundColor: "var(--bg-card)", fontWeight: "bold" }}
                         >
                           {services.map(s => <option key={s.id} value={s.id}>{s.icon} {s.name}</option>)}
                         </select>
@@ -1540,14 +1571,14 @@ function AdminDashboard() {
                     </div>
 
                     {/* Add Sub-service form */}
-                    <form onSubmit={handleAddSubService} style={{ display: "flex", gap: "var(--fs-xs, 12px)", backgroundColor: "var(--bg-card-hover)", padding: "16px", borderRadius: "8px", marginBottom: "20px" }}>
+                    <form onSubmit={handleAddSubService} style={{ display: "flex", gap: "12px", backgroundColor: "var(--bg-card-hover)", padding: "16px", borderRadius: "8px", marginBottom: "20px" }}>
                       <input 
                         type="text" 
                         placeholder={`New sub-category under ${services.find(s => s.id === selectedMainSvc)?.name || "selected category"}`} 
                         value={newSubName} 
                         onChange={(e) => setNewSubName(e.target.value)}
                         required
-                        style={{ flex: 1, padding: "10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                        style={{ flex: 1, padding: "10px", borderRadius: "6px", border: "1px solid var(--border-strong)" }}
                       />
                       <input 
                         type="text" 
@@ -1555,7 +1586,7 @@ function AdminDashboard() {
                         value={newSubIcon} 
                         onChange={(e) => setNewSubIcon(e.target.value)}
                         required
-                        style={{ width: "160px", padding: "10px", borderRadius: "6px", border: "1px solid #cbd5e1" }}
+                        style={{ width: "160px", padding: "10px", borderRadius: "6px", border: "1px solid var(--border-strong)" }}
                       />
                       <button 
                         type="submit" 
@@ -1567,7 +1598,7 @@ function AdminDashboard() {
 
                     {/* Edit Sub-service inline form */}
                     {editingSub && (
-                      <form onSubmit={handleSaveEditSub} style={{ display: "flex", gap: "var(--fs-xs, 12px)", backgroundColor: "var(--warning-light)", padding: "16px", borderRadius: "8px", marginBottom: "20px", border: "1px solid #fef3c7" }}>
+                      <form onSubmit={handleSaveEditSub} style={{ display: "flex", gap: "12px", backgroundColor: "var(--warning-light)", padding: "16px", borderRadius: "8px", marginBottom: "20px", border: "1px solid #fef3c7" }}>
                         <span style={{ alignSelf: "center", fontWeight: "bold", fontSize: "14px", color: "#b45309" }}>Editing Sub-Category:</span>
                         <input 
                           type="text" 
@@ -1585,7 +1616,7 @@ function AdminDashboard() {
                         />
                         <button 
                           type="submit" 
-                          style={{ padding: "10px 20px", backgroundColor: "var(--warning)", color: "white", border: "none", borderRadius: "6px", fontWeight: "bold", cursor: "pointer" }}
+                          style={{ padding: "10px 20px", backgroundColor: "var(--accent)", color: "#1c1917", border: "none", borderRadius: "6px", fontWeight: "bold", cursor: "pointer" }}
                         >
                           Save Changes
                         </button>
@@ -1617,7 +1648,7 @@ function AdminDashboard() {
                             </span>
                           </h4>
 
-                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: "var(--fs-xs, 12px)" }}>
+                          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: "12px" }}>
                             {(!svc.subServices || svc.subServices.length === 0) ? (
                               <p style={{ gridColumn: "1/-1", color: "var(--text-secondary)", fontSize: "13px", margin: 0, fontStyle: "italic" }}>
                                 No sub-categories defined yet. Choose this category in the selector above to add one!
@@ -1676,9 +1707,9 @@ function AdminDashboard() {
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border: "1.5px solid #cbd5e1",
-                  borderRadius: "var(--fs-xs, 12px)",
-                  padding: "var(--fs-xl, 24px)",
-                  marginBottom: "var(--fs-xl, 24px)",
+                  borderRadius: "12px",
+                  padding: "24px",
+                  marginBottom: "24px",
                   boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)",
                   animation: "fadeIn 0.3s ease"
                 }}
@@ -1764,9 +1795,9 @@ function AdminDashboard() {
                 </form>
               </div>
 
-              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 12px rgba(0,0,0,0.04)" }}>
                 {/* Workers Filter Bar */}
-                <div style={{ display: "flex", gap: "16px", marginBottom: "var(--fs-xl, 24px)", flexWrap: "wrap", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: "16px", marginBottom: "24px", flexWrap: "wrap", alignItems: "center" }}>
                   <div style={{ flex: 1, minWidth: "240px" }}>
                     <input
                       type="text"
@@ -1814,29 +1845,29 @@ function AdminDashboard() {
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                   <thead>
                     <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-main)" }}>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Name</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Specialty</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Location</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Base Rate (₹)</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Wallet Balance (₹)</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Rating</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Status</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", textAlign: "right", fontWeight: 800 }}>Actions</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Name</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Specialty</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Location</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Base Rate (₹)</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Wallet Balance (₹)</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Rating</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Status</th>
+                      <th style={{ padding: "12px", textAlign: "right", fontWeight: 800 }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {paginatedWorkers.map((w) => (
                       <tr key={w._id} style={{ borderBottom: "1px solid var(--border-color)", color: "var(--text-main)" }}>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: 700, color: "var(--text-main)" }}>{w.name}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: 600, color: "var(--text-main)" }}>{w.service}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", color: "var(--text-secondary)" }}>📍 {w.city}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: "800", color: "var(--success)" }}>₹{w.price || 0}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: "800", color: "var(--success)" }}>₹{w.walletBalance || 0}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)" }}>
+                        <td style={{ padding: "12px", fontWeight: 700, color: "var(--text-main)" }}>{w.name}</td>
+                        <td style={{ padding: "12px", fontWeight: 600, color: "var(--text-main)" }}>{w.service}</td>
+                        <td style={{ padding: "12px", color: "var(--text-secondary)" }}>📍 {w.city}</td>
+                        <td style={{ padding: "12px", fontWeight: "800", color: "var(--success)" }}>₹{w.price || 0}</td>
+                        <td style={{ padding: "12px", fontWeight: "800", color: "var(--success)" }}>₹{w.walletBalance || 0}</td>
+                        <td style={{ padding: "12px" }}>
                           <span style={{ color: "var(--warning)", marginRight: "4px" }}>⭐</span>
                           <strong>{w.rating}</strong> ({w.reviews} reviews)
                         </td>
-                        <td style={{ padding: "var(--fs-xs, 12px)" }}>
+                        <td style={{ padding: "12px" }}>
                           <span
                             style={{
                               padding: "4px 8px",
@@ -1850,7 +1881,7 @@ function AdminDashboard() {
                             {w.status}
                           </span>
                         </td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", textAlign: "right" }}>
+                        <td style={{ padding: "12px", textAlign: "right" }}>
                           {/* 💸 SEND MONEY ACTION */}
                           <button
                             onClick={() => {
@@ -1858,7 +1889,7 @@ function AdminDashboard() {
                               document.getElementById("worker-send-money-card")?.scrollIntoView({ behavior: "smooth" });
                             }}
                             style={{
-                              backgroundColor: "#e0e7ff",
+                              backgroundColor: "var(--primary-light)",
                               color: "#4338ca",
                               border: "none",
                               padding: "6px 12px",
@@ -1928,7 +1959,7 @@ function AdminDashboard() {
                 </table>
 
                 {totalWorkerPages > 1 && (
-                  <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "15px", marginTop: "var(--fs-xl, 24px)" }}>
+                  <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "15px", marginTop: "24px" }}>
                     <button 
                       onClick={() => setWorkerPage(p => Math.max(1, p - 1))} 
                       disabled={workerPage === 1} 
@@ -1967,9 +1998,9 @@ function AdminDashboard() {
                 style={{
                   backgroundColor: "var(--bg-card)",
                   border: "1.5px solid var(--border-color)",
-                  borderRadius: "var(--fs-xs, 12px)",
-                  padding: "var(--fs-xl, 24px)",
-                  marginBottom: "var(--fs-xl, 24px)",
+                  borderRadius: "12px",
+                  padding: "24px",
+                  marginBottom: "24px",
                   boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)",
                   animation: "fadeIn 0.3s ease"
                 }}
@@ -2059,9 +2090,9 @@ function AdminDashboard() {
                 </form>
               </div>
 
-              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
                 {/* Customers Filter Bar */}
-                <div style={{ display: "flex", gap: "16px", marginBottom: "var(--fs-xl, 24px)", flexWrap: "wrap", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: "16px", marginBottom: "24px", flexWrap: "wrap", alignItems: "center" }}>
                   <div style={{ flex: 1, minWidth: "240px" }}>
                     <input
                       type="text"
@@ -2089,23 +2120,23 @@ function AdminDashboard() {
                 <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                   <thead>
                     <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-main)" }}>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Name</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Contact Info</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Subscription</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Activity</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Wallet Balance (₹)</th>
-                      <th style={{ padding: "var(--fs-xs, 12px)", textAlign: "right", fontWeight: 800 }}>Actions</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Name</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Contact Info</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Subscription</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Activity</th>
+                      <th style={{ padding: "12px", fontWeight: 800 }}>Wallet Balance (₹)</th>
+                      <th style={{ padding: "12px", textAlign: "right", fontWeight: 800 }}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredCustomers.map((c) => (
                       <tr key={c.id} style={{ borderBottom: "1px solid var(--border-color)", color: "var(--text-main)" }}>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: 700, color: "var(--text-main)", verticalAlign: "top" }}>{c.name}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", verticalAlign: "top" }}>
+                        <td style={{ padding: "12px", fontWeight: 700, color: "var(--text-main)", verticalAlign: "top" }}>{c.name}</td>
+                        <td style={{ padding: "12px", verticalAlign: "top" }}>
                           <div style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-main)" }}>✉️ {c.email}</div>
                           <div style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-secondary)", marginTop: "4px" }}>📞 {c.phone}</div>
                         </td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", verticalAlign: "top" }}>
+                        <td style={{ padding: "12px", verticalAlign: "top" }}>
                           {c.subscriptions && c.subscriptions.length > 0 ? (
                             <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                               {c.subscriptions.map((sub, index) => (
@@ -2129,12 +2160,12 @@ function AdminDashboard() {
                             <span style={{ backgroundColor: "var(--bg-card-hover)", color: "var(--text-secondary)", padding: "4px 8px", borderRadius: "6px", fontSize: "11px", border: "1px solid var(--border-color)" }}>No Active Plan</span>
                           )}
                         </td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", verticalAlign: "top" }}>
+                        <td style={{ padding: "12px", verticalAlign: "top" }}>
                           <div style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: "bold", color: "var(--text-main)" }}>{c.bookings} bookings</div>
                           <div style={{ fontSize: "11px", color: "var(--primary-dark)", marginTop: "4px", fontWeight: 800 }}>Spent: {getCustomerSpent(c.name)}</div>
                         </td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: "800", color: "var(--success)", verticalAlign: "top" }}>₹{c.walletBalance || 0}</td>
-                        <td style={{ padding: "var(--fs-xs, 12px)", textAlign: "right", verticalAlign: "top" }}>
+                        <td style={{ padding: "12px", fontWeight: "800", color: "var(--success)", verticalAlign: "top" }}>₹{c.walletBalance || 0}</td>
+                        <td style={{ padding: "12px", textAlign: "right", verticalAlign: "top" }}>
                           {/* 💸 SEND MONEY ACTION */}
                           <button
                             onClick={() => {
@@ -2187,7 +2218,7 @@ function AdminDashboard() {
                 Manage Customer Complaints & Moderation
               </h2>
 
-              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
                 {complaintSearch && (
                   <div style={{ marginBottom: "16px", backgroundColor: "var(--warning-light)", padding: "12px 16px", borderRadius: "8px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span style={{ fontSize: "14px", color: "#b45309", fontWeight: 600 }}>
@@ -2195,7 +2226,7 @@ function AdminDashboard() {
                     </span>
                     <button 
                       onClick={() => setComplaintSearch("")}
-                      style={{ padding: "6px 12px", backgroundColor: "var(--warning)", color: "white", border: "none", borderRadius: "6px", fontSize: "var(--fs-xs, 12px)", fontWeight: "bold", cursor: "pointer" }}
+                      style={{ padding: "6px 12px", backgroundColor: "var(--accent)", color: "#1c1917", border: "none", borderRadius: "6px", fontSize: "var(--fs-xs, 12px)", fontWeight: "bold", cursor: "pointer" }}
                     >
                       Clear Filter
                     </button>
@@ -2218,13 +2249,13 @@ function AdminDashboard() {
                     <table style={{ width: "100%", borderCollapse: "collapse", textAlign: "left", fontSize: "14px" }}>
                       <thead>
                         <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-main)" }}>
-                          <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>ID</th>
-                          <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Customer</th>
-                          <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Worker & Order</th>
-                          <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Complaint Detail</th>
-                          <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Date</th>
-                          <th style={{ padding: "var(--fs-xs, 12px)", fontWeight: 800 }}>Verdict Status</th>
-                          <th style={{ padding: "var(--fs-xs, 12px)", textAlign: "right", fontWeight: 800 }}>Actions</th>
+                          <th style={{ padding: "12px", fontWeight: 800 }}>ID</th>
+                          <th style={{ padding: "12px", fontWeight: 800 }}>Customer</th>
+                          <th style={{ padding: "12px", fontWeight: 800 }}>Worker & Order</th>
+                          <th style={{ padding: "12px", fontWeight: 800 }}>Complaint Detail</th>
+                          <th style={{ padding: "12px", fontWeight: 800 }}>Date</th>
+                          <th style={{ padding: "12px", fontWeight: 800 }}>Verdict Status</th>
+                          <th style={{ padding: "12px", textAlign: "right", fontWeight: 800 }}>Actions</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -2236,8 +2267,8 @@ function AdminDashboard() {
 
                           return (
                             <tr key={c._id} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                              <td style={{ padding: "var(--fs-xs, 12px)", fontWeight: "bold", fontSize: 11 }}>{c._id?.substr(-6).toUpperCase()}</td>
-                              <td style={{ padding: "var(--fs-xs, 12px)" }}>
+                              <td style={{ padding: "12px", fontWeight: "bold", fontSize: 11 }}>{c._id?.substr(-6).toUpperCase()}</td>
+                              <td style={{ padding: "12px" }}>
                                  <div style={{ fontWeight: 700 }}>{c.reported_by || "User"}</div>
                                  {linkedBooking && (
                                    <div style={{ fontSize: "11px", color: "var(--text-muted)", marginTop: "2px" }}>
@@ -2245,7 +2276,7 @@ function AdminDashboard() {
                                    </div>
                                  )}
                                </td>
-                              <td style={{ padding: "var(--fs-xs, 12px)" }}>
+                              <td style={{ padding: "12px" }}>
                                 {/* Worker Info */}
                                 {complaintWorker ? (
                                   <div style={{ marginBottom: "4px" }}>
@@ -2258,7 +2289,7 @@ function AdminDashboard() {
                                 {/* Order Price */}
                                 {linkedBooking && (
                                   <div style={{ marginBottom: "4px" }}>
-                                    <span style={{ fontSize: "var(--fs-xs, 12px)", backgroundColor: "#dbeafe", color: "#1d4ed8", padding: "2px 8px", borderRadius: "4px", fontWeight: 700, display: "inline-block" }}>
+                                    <span style={{ fontSize: "var(--fs-xs, 12px)", backgroundColor: "var(--info-light)", color: "#1d4ed8", padding: "2px 8px", borderRadius: "4px", fontWeight: 700, display: "inline-block" }}>
                                       💰 Order: ₹{linkedBooking.price} • {linkedBooking.service}
                                     </span>
                                   </div>
@@ -2283,9 +2314,9 @@ function AdminDashboard() {
                                   </div>
                                 )}
                               </td>
-                              <td style={{ padding: "var(--fs-xs, 12px)", color: "var(--text-secondary)", fontSize: 13, fontStyle: "italic" }}>"{c.description}"</td>
-                              <td style={{ padding: "var(--fs-xs, 12px)", fontSize: 12 }}>{c.createdAt ? new Date(c.createdAt).toLocaleDateString() : "Recent"}</td>
-                              <td style={{ padding: "var(--fs-xs, 12px)" }}>
+                              <td style={{ padding: "12px", color: "var(--text-secondary)", fontSize: 13, fontStyle: "italic" }}>"{c.description}"</td>
+                              <td style={{ padding: "12px", fontSize: 12 }}>{c.createdAt ? new Date(c.createdAt).toLocaleDateString() : "Recent"}</td>
+                              <td style={{ padding: "12px" }}>
                                 <span
                                   style={{
                                     padding: "4px 8px",
@@ -2299,7 +2330,7 @@ function AdminDashboard() {
                                   {c.admin_verdict || "Under Review"}
                                 </span>
                               </td>
-                              <td style={{ padding: "var(--fs-xs, 12px)", textAlign: "right" }}>
+                              <td style={{ padding: "12px", textAlign: "right" }}>
                                 <div style={{ display: "flex", gap: "6px", justifyContent: "flex-end", flexWrap: "wrap", alignItems: "center" }}>
                                   {isEscrowHeld && (
                                     <button
@@ -2308,7 +2339,7 @@ function AdminDashboard() {
                                         setActiveTab("escrow-payouts");
                                       }}
                                       style={{
-                                        backgroundColor: "#e0e7ff",
+                                        backgroundColor: "var(--primary-light)",
                                         color: "#4338ca",
                                         border: "none",
                                         padding: "6px 10px",
@@ -2361,21 +2392,21 @@ function AdminDashboard() {
 
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "30px", marginBottom: "40px" }}>
                 {/* 1. PLANS MANAGEMENT */}
-                <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
+                <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
                   <h3 style={{ margin: "0 0 20px 0", fontSize: "20px", fontWeight: 700, color: "var(--text-main)" }}>
                     {editingPlan ? "✏️ Edit Service Plan" : "➕ Create New Service Plan"}
                   </h3>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)", marginBottom: "20px" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
                     <input 
                       type="text" 
                       placeholder="Plan Title (e.g. 🩺 Doctors Annual Family Plan)" 
                       value={planForm.title} 
                       onChange={(e) => setPlanForm({ ...planForm, title: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                     />
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
-                      <div style={{ display: "flex", alignItems: "center", border: "1px solid #cbd5e1", borderRadius: "8px", overflow: "hidden", background: "#fff" }}>
-                        <span style={{ padding: "10px 14px", backgroundColor: "var(--bg-card-hover)", color: "var(--text-secondary)", fontWeight: "bold", borderRight: "1px solid #cbd5e1" }}>₹</span>
+                      <div style={{ display: "flex", alignItems: "center", border: "1px solid var(--border-strong)", borderRadius: "8px", overflow: "hidden", background: "#fff" }}>
+                        <span style={{ padding: "10px 14px", backgroundColor: "var(--bg-card-hover)", color: "var(--text-secondary)", fontWeight: "bold", borderRight: "1px solid var(--border-strong)" }}>₹</span>
                         <input 
                           type="text" 
                           placeholder="Price (e.g. 2999)" 
@@ -2387,7 +2418,7 @@ function AdminDashboard() {
                       <select 
                         value={planForm.period || "year"} 
                         onChange={(e) => setPlanForm({ ...planForm, period: e.target.value })}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                       >
                         <option value="year">per year</option>
                         <option value="month">per month</option>
@@ -2398,11 +2429,11 @@ function AdminDashboard() {
                       placeholder="Features (comma-separated list, e.g. Unlimited consultations, 24/7 dedicated medical helpdesk)" 
                       value={planForm.features} 
                       onChange={(e) => setPlanForm({ ...planForm, features: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1", minHeight: "80px", fontFamily: "inherit" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)", minHeight: "80px", fontFamily: "inherit" }}
                     />
                     <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "8px", marginTop: "2px" }}>
                       <label style={{ fontSize: "11px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase" }}>Quick Select Features / Services (Click to add/remove):</label>
-                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", maxHeight: "120px", overflowY: "auto", padding: "10px", border: "1px solid #cbd5e1", borderRadius: "8px", backgroundColor: "var(--bg-card-hover)" }}>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", maxHeight: "120px", overflowY: "auto", padding: "10px", border: "1px solid var(--border-strong)", borderRadius: "8px", backgroundColor: "var(--bg-card-hover)" }}>
                         {services.reduce((acc, s) => { acc.push(s.name); if (s.subServices) { s.subServices.forEach(sub => acc.push(sub.name)); } return acc; }, []).map((serviceName) => {
                           const currentList = (typeof planForm.features === "string" ? planForm.features : "").split(",").map(s => s.trim()).filter(Boolean);
                           const isSelected = currentList.includes(serviceName);
@@ -2415,7 +2446,7 @@ function AdminDashboard() {
                                 else newList = [...currentList, serviceName];
                                 setPlanForm({ ...planForm, features: newList.join(", ") });
                               }}
-                              style={{ padding: "4px 10px", borderRadius: "var(--fs-xs, 12px)", border: `1px solid ${isSelected ? "var(--primary)" : "var(--border-color)"}`, backgroundColor: isSelected ? "var(--primary-glow)" : "var(--bg-card)", color: isSelected ? "var(--primary-hover)" : "var(--text-secondary)", fontSize: "11px", fontWeight: "600", cursor: "pointer", transition: "all 0.2s" }}
+                              style={{ padding: "4px 10px", borderRadius: "12px", border: `1px solid ${isSelected ? "var(--primary)" : "var(--border-color)"}`, backgroundColor: isSelected ? "var(--primary-glow)" : "var(--bg-card)", color: isSelected ? "var(--primary-hover)" : "var(--text-secondary)", fontSize: "11px", fontWeight: "600", cursor: "pointer", transition: "all 0.2s" }}
                             >
                               {serviceName}
                             </button>
@@ -2429,14 +2460,14 @@ function AdminDashboard() {
                         placeholder="Theme Color (e.g. #0284c7)" 
                         value={planForm.color} 
                         onChange={(e) => setPlanForm({ ...planForm, color: e.target.value })}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                       />
                       <input 
                         type="text" 
                         placeholder="Button Text (e.g. Subscribe Now)" 
                         value={planForm.btnText} 
                         onChange={(e) => setPlanForm({ ...planForm, btnText: e.target.value })}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                       />
                     </div>
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
@@ -2444,20 +2475,20 @@ function AdminDashboard() {
                         <label style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: "bold", marginBottom: "2px" }}>Active Start Date</label>
                         <input 
                           type="date" 
-                          min={new Date().toISOString().split("T")[0]}
+                          min={getLocalYMD()}
                           value={planForm.startDate || ""} 
                           onChange={(e) => setPlanForm({ ...planForm, startDate: e.target.value })}
-                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                         />
                       </div>
                       <div style={{ display: "flex", flexDirection: "column" }}>
                         <label style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: "bold", marginBottom: "2px" }}>Active End Date</label>
                         <input 
                           type="date" 
-                          min={planForm.startDate || new Date().toISOString().split("T")[0]}
+                          min={planForm.startDate || getLocalYMD()}
                           value={planForm.endDate || ""} 
                           onChange={(e) => setPlanForm({ ...planForm, endDate: e.target.value })}
-                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                         />
                       </div>
                     </div>
@@ -2466,21 +2497,21 @@ function AdminDashboard() {
                       placeholder="Terms & Conditions (e.g. Only valid for standard service requests)" 
                       value={planForm.terms || ""} 
                       onChange={(e) => setPlanForm({ ...planForm, terms: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1", minHeight: "60px", fontFamily: "inherit" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)", minHeight: "60px", fontFamily: "inherit" }}
                     />
                     <input 
                       type="text" 
                       placeholder="Target City / Location (e.g. Rajahmundry, Kakinada, or leave blank for All)" 
                       value={planForm.city || ""} 
                       onChange={(e) => setPlanForm({ ...planForm, city: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                     />
                     <input 
                       type="number" 
                       placeholder="Limit Per User (e.g. 1)" 
                       value={planForm.limitPerUser || ""} 
                       onChange={(e) => setPlanForm({ ...planForm, limitPerUser: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                     />
 
                     <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
@@ -2494,7 +2525,7 @@ function AdminDashboard() {
                             setPlanForm({ ...planForm, workerId: [...currentIds, selectedId].join(",") });
                           }
                         }}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1", backgroundColor: "var(--bg-card)" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)", backgroundColor: "var(--bg-card)" }}
                       >
                         <option value="">Add Worker to Plan (Optional)</option>
                         {workers.filter(w => {
@@ -2525,7 +2556,7 @@ function AdminDashboard() {
                           {planForm.workerId.split(",").map(id => id.trim()).filter(Boolean).map(id => {
                             const worker = workers.find(w => String(w._id || w.id) === id);
                             return (
-                              <div key={id} style={{ display: "flex", alignItems: "center", backgroundColor: "var(--success-light)", color: "var(--success)", padding: "6px 12px", borderRadius: "var(--fs-xs, 12px)", fontSize: "11px", fontWeight: "600", border: "1px solid #bbf7d0", gap: "10px", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
+                              <div key={id} style={{ display: "flex", alignItems: "center", backgroundColor: "var(--success-light)", color: "var(--success)", padding: "6px 12px", borderRadius: "12px", fontSize: "11px", fontWeight: "600", border: "1px solid #bbf7d0", gap: "10px", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
                                 <div style={{ display: "flex", flexDirection: "column" }}>
                                   <span style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: "bold" }}>{worker ? worker.name : `ID: ${id.substr(-6).toUpperCase()}`}</span>
                                   {worker && <span style={{ color: "var(--success)", fontSize: "10px", marginTop: "2px", fontWeight: "normal" }}>📍 {worker.location || worker.city || "N/A"} | ⭐ {worker.rating?.toFixed(1) || "N/A"}</span>}
@@ -2537,7 +2568,7 @@ function AdminDashboard() {
                                     const newIds = currentIds.filter(i => i !== id);
                                     setPlanForm({ ...planForm, workerId: newIds.join(",") });
                                   }}
-                                  style={{ background: "rgba(22, 101, 52, 0.1)", border: "none", color: "var(--success)", cursor: "pointer", fontSize: "14px", fontWeight: "bold", padding: 0, width: "var(--fs-xl, 24px)", height: "var(--fs-xl, 24px)", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", transition: "background-color 0.2s" }}
+                                  style={{ background: "rgba(22, 101, 52, 0.1)", border: "none", color: "var(--success)", cursor: "pointer", fontSize: "14px", fontWeight: "bold", padding: 0, width: "24px", height: "24px", borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", transition: "background-color 0.2s" }}
                                   onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "rgba(22, 101, 52, 0.2)"}
                                   onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "rgba(22, 101, 52, 0.1)"}
                                 >
@@ -2602,7 +2633,7 @@ function AdminDashboard() {
 
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                     <thead>
-                      <tr style={{ borderBottom: "2px solid #e2e8f0", color: "var(--text-muted)", textAlign: "left" }}>
+                      <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-muted)", textAlign: "left" }}>
                         <th style={{ padding: "8px" }}>Title</th>
                         <th style={{ padding: "8px" }}>Price</th>
                         <th style={{ padding: "8px" }}>Assigned Worker</th>
@@ -2610,28 +2641,38 @@ function AdminDashboard() {
                       </tr>
                     </thead>
                     <tbody>
-                      {adminPlans.filter(p => !p.endDate || p.endDate >= new Date().toISOString().split("T")[0]).map(p => (
-                        <tr key={p._id || p.id} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                          <td style={{ padding: "8px", fontWeight: "bold" }}>{p.title}</td>
-                          <td style={{ padding: "8px" }}>₹{(p.price || "").replace("₹", "")}/{p.period || "year"}</td>
+                      {adminPlans.map(p => {
+                        const isPlanActive = isOfferOrPlanActiveLocal(p, getLocalYMD());
+                        const workerIdsArr = toStringArray(p.workerId);
+                        const safeRating = (val) => {
+                          const n = Number(val);
+                          return Number.isFinite(n) ? n.toFixed(1) : "N/A";
+                        };
+                        return (
+                        <tr key={p._id || p.id} style={{ borderBottom: "1px solid var(--border-color)", opacity: isPlanActive ? 1 : 0.65 }}>
+                          <td style={{ padding: "8px", fontWeight: "bold" }}>
+                            {p.title}{" "}
+                            {!isPlanActive && <span style={{ fontSize: "10px", background: "#fee2e2", color: "#991b1b", padding: "2px 6px", borderRadius: "4px" }}>Expired/Inactive</span>}
+                          </td>
+                          <td style={{ padding: "8px" }}>₹{String(p.price ?? "").replace(/₹/g, "")}/{p.period || "year"}</td>
                           <td style={{ padding: "8px", fontWeight: "600", color: "var(--text-secondary)", verticalAlign: "top" }}>
-                            {p.workerId && p.workerId.trim() !== "" ? (
+                            {workerIdsArr.length > 0 ? (
                               <div style={{ display: "flex", flexDirection: "column", gap: "6px", alignItems: "flex-start" }}>
                                 <button 
                                   onClick={() => setExpandedWorkerRow(expandedWorkerRow === (p._id || p.id) ? null : (p._id || p.id))}
                                   style={{ color: "var(--success)", backgroundColor: "var(--success-light)", padding: "6px 10px", borderRadius: "8px", fontSize: "11px", border: "1px solid #bbf7d0", cursor: "pointer", display: "flex", alignItems: "center", gap: "4px", fontWeight: "bold" }}
                                 >
-                                  ✅ Yes ({p.workerId.split(",").filter(Boolean).length} Workers) {expandedWorkerRow === (p._id || p.id) ? "▲" : "▼"}
+                                  ✅ Yes ({workerIdsArr.length} Workers) {expandedWorkerRow === (p._id || p.id) ? "▲" : "▼"}
                                 </button>
                                 {expandedWorkerRow === (p._id || p.id) && (
                                   <div style={{ display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "4px" }}>
-                                    {p.workerId.split(",").map(id => id.trim()).filter(Boolean).map(id => {
+                                    {workerIdsArr.map(id => {
                                       const w = workers.find(worker => String(worker._id || worker.id) === id);
-                                      if (!w) return <span key={id} style={{ fontSize: "11px", backgroundColor: "var(--bg-card-hover)", padding: "4px 8px", borderRadius: "6px", color: "var(--text-secondary)" }}>Unknown: {id.substring(id.length - 4)}</span>;
+                                      if (!w) return <span key={id} style={{ fontSize: "11px", backgroundColor: "var(--bg-card-hover)", padding: "4px 8px", borderRadius: "6px", color: "var(--text-secondary)" }}>Unknown: {id.slice(-4)}</span>;
                                       return (
                                         <div key={id} style={{ display: "flex", flexDirection: "column", backgroundColor: "var(--success-light)", border: "1px solid #bbf7d0", padding: "4px 8px", borderRadius: "8px", fontSize: "11px", minWidth: "100px", boxShadow: "0 1px 2px rgba(0,0,0,0.05)" }}>
                                           <span style={{ color: "var(--success)", fontWeight: "bold" }}>{w.name}</span>
-                                          <span style={{ color: "var(--success)", fontSize: "10px", marginTop: "2px" }}>📍 {w.location || w.city || "N/A"} | ⭐ {w.rating?.toFixed(1) || "N/A"}</span>
+                                          <span style={{ color: "var(--success)", fontSize: "10px", marginTop: "2px" }}>📍 {w.location || w.city || "N/A"} | ⭐ {safeRating(w.rating)}</span>
                                         </div>
                                       );
                                     })}
@@ -2650,12 +2691,12 @@ function AdminDashboard() {
                                 setEditingPlan(p);
                                 setPlanForm({ 
                                   title: p.title, 
-                                  price: p.price, 
+                                  price: String(p.price ?? ""), 
                                   period: p.period || "year",
-                                  features: p.features.join(", "), 
+                                  features: toStringArray(p.features).join(", "), 
                                   color: p.color || "#4f46e5", 
                                   btnText: p.btnText || "Subscribe Now", 
-                                  workerId: p.workerId || "",
+                                  workerId: workerIdsArr.join(", "),
                                   terms: p.terms || "",
                                   startDate: p.startDate || "",
                                   endDate: p.endDate || "",
@@ -2670,10 +2711,11 @@ function AdminDashboard() {
                             </button>
                             <button 
                               onClick={async () => {
-                                if (window.confirm("Permanently erase this physical plan?")) {
+                                if (window.confirm("Permanently delete this plan?")) {
                                   try {
                                      const pid = p._id || p.id;
-                                     await fetch(`/api/plans/${pid}`, { method: "DELETE" });
+                                     const resp = await fetch(`/api/plans/${pid}`, { method: "DELETE", headers: getAuthHeaders() });
+                                     if (!resp.ok) throw new Error("Delete failed");
                                      syncAdminStore();
                                   } catch(e) { alert("Deletion failed."); }
                                 }
@@ -2684,23 +2726,24 @@ function AdminDashboard() {
                             </button>
                           </td>
                         </tr>
-                      ))}
+                      );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
                 {/* 2. OFFERS MANAGEMENT */}
-                <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "var(--fs-xs, 12px)", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
+                <div style={{ backgroundColor: "var(--bg-card)", padding: "30px", borderRadius: "12px", boxShadow: "0 4px 6px -1px rgba(0,0,0,0.05)" }}>
                   <h3 style={{ margin: "0 0 20px 0", fontSize: "20px", fontWeight: 700, color: "var(--text-main)" }}>
                     {editingOffer ? "✏️ Edit Active Coupon" : "➕ Create New Active Coupon"}
                   </h3>
-                  <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)", marginBottom: "20px" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "20px" }}>
                     <input 
                       type="text" 
                       placeholder="Coupon Code (e.g. DOCFREE)" 
                       value={offerForm.code} 
                       onChange={(e) => setOfferForm({ ...offerForm, code: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                     />
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
                       <input 
@@ -2708,14 +2751,14 @@ function AdminDashboard() {
                         placeholder="Discount Tag (e.g. Flat ₹150 Off)" 
                         value={offerForm.discount} 
                         onChange={(e) => setOfferForm({ ...offerForm, discount: e.target.value })}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                       />
                       <input 
                         type="text" 
                         placeholder="Expiry (e.g. Ends May 31)" 
                         value={offerForm.expiry} 
                         onChange={(e) => setOfferForm({ ...offerForm, expiry: e.target.value })}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                       />
                     </div>
                     <input 
@@ -2723,27 +2766,27 @@ function AdminDashboard() {
                       placeholder="Offer Description (e.g. Valid on all Doctor consult bookings.)" 
                       value={offerForm.desc} 
                       onChange={(e) => setOfferForm({ ...offerForm, desc: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                     />
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
                       <div style={{ display: "flex", flexDirection: "column" }}>
                         <label style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: "bold", marginBottom: "2px" }}>Active Start Date</label>
                         <input 
                           type="date" 
-                          min={new Date().toISOString().split("T")[0]}
+                          min={getLocalYMD()}
                           value={offerForm.startDate || ""} 
                           onChange={(e) => setOfferForm({ ...offerForm, startDate: e.target.value })}
-                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                         />
                       </div>
                       <div style={{ display: "flex", flexDirection: "column" }}>
                         <label style={{ fontSize: "11px", color: "var(--text-muted)", fontWeight: "bold", marginBottom: "2px" }}>Active End Date</label>
                         <input 
                           type="date" 
-                          min={offerForm.startDate || new Date().toISOString().split("T")[0]}
+                          min={offerForm.startDate || getLocalYMD()}
                           value={offerForm.endDate || ""} 
                           onChange={(e) => setOfferForm({ ...offerForm, endDate: e.target.value })}
-                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                          style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                         />
                       </div>
                     </div>
@@ -2752,21 +2795,21 @@ function AdminDashboard() {
                       placeholder="Terms & Conditions (e.g. Valid once per user account)" 
                       value={offerForm.terms || ""} 
                       onChange={(e) => setOfferForm({ ...offerForm, terms: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1", minHeight: "60px", fontFamily: "inherit" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)", minHeight: "60px", fontFamily: "inherit" }}
                     />
                     <input 
                       type="text" 
                       placeholder="Target City / Location (e.g. Rajahmundry, Kakinada, or leave blank for All)" 
                       value={offerForm.city || ""} 
                       onChange={(e) => setOfferForm({ ...offerForm, city: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                     />
                     <input 
                       type="number" 
                       placeholder="Usage Limit Per User (e.g. 1)" 
                       value={offerForm.limitPerUser || ""} 
                       onChange={(e) => setOfferForm({ ...offerForm, limitPerUser: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                     />
 
                     <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px" }}>
@@ -2775,14 +2818,14 @@ function AdminDashboard() {
                         placeholder="Valid Services (comma-separated, e.g. AC Repair, Plumbing, or blank for All)" 
                         value={offerForm.validServices || ""} 
                         onChange={(e) => setOfferForm({ ...offerForm, validServices: e.target.value })}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                       />
                       <input 
                         type="number" 
                         placeholder="Min Purchase / Booking Price (e.g. 500, or blank/0)" 
                         value={offerForm.minPrice || ""} 
                         onChange={(e) => setOfferForm({ ...offerForm, minPrice: e.target.value })}
-                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1" }}
+                        style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)" }}
                       />
                     </div>
                     <input 
@@ -2790,9 +2833,9 @@ function AdminDashboard() {
                       placeholder="Valid Plan Periods (comma-separated, e.g. year, month, quarter, half-year or blank for all)" 
                       value={offerForm.validPeriods || ""} 
                       onChange={(e) => setOfferForm({ ...offerForm, validPeriods: e.target.value })}
-                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid #cbd5e1", marginTop: "10px" }}
+                      style={{ padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-strong)", marginTop: "10px" }}
                     />
-                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "var(--fs-xs, 12px)", marginTop: "2px" }}>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "12px", marginTop: "2px" }}>
                       <label style={{ fontSize: "11px", fontWeight: "700", color: "var(--text-muted)", textTransform: "uppercase" }}>Quick Select Periods:</label>
                       <div style={{ display: "flex", flexWrap: "wrap", gap: "6px" }}>
                         {["year", "quarter", "month", "half-year"].map((pName) => {
@@ -2807,7 +2850,7 @@ function AdminDashboard() {
                                 else newList = [...currentList, pName];
                                 setOfferForm({ ...offerForm, validPeriods: newList.join(", ") });
                               }}
-                              style={{ padding: "4px 10px", borderRadius: "var(--fs-xs, 12px)", border: `1px solid ${isSelected ? "var(--primary)" : "var(--border-color)"}`, backgroundColor: isSelected ? "var(--primary-glow)" : "var(--bg-card)", color: isSelected ? "var(--primary-hover)" : "var(--text-secondary)", fontSize: "11px", fontWeight: "600", cursor: "pointer", transition: "all 0.2s" }}
+                              style={{ padding: "4px 10px", borderRadius: "12px", border: `1px solid ${isSelected ? "var(--primary)" : "var(--border-color)"}`, backgroundColor: isSelected ? "var(--primary-glow)" : "var(--bg-card)", color: isSelected ? "var(--primary-hover)" : "var(--text-secondary)", fontSize: "11px", fontWeight: "600", cursor: "pointer", transition: "all 0.2s" }}
                             >
                               {pName}
                             </button>
@@ -2825,7 +2868,7 @@ function AdminDashboard() {
                         maxHeight: "120px", 
                         overflowY: "auto", 
                         padding: "10px", 
-                        border: "1px solid #cbd5e1", 
+                        border: "1px solid var(--border-strong)", 
                         borderRadius: "8px", 
                         backgroundColor: "var(--bg-card-hover)" 
                       }}>
@@ -2873,7 +2916,7 @@ function AdminDashboard() {
                                 fontSize: "11px",
                                 fontWeight: "600",
                                 cursor: "pointer",
-                                border: isSelected ? "1px solid var(--success)" : "1px solid #cbd5e1",
+                                border: isSelected ? "1px solid var(--success)" : "1px solid var(--border-strong)",
                                 backgroundColor: isSelected ? "var(--success-light)" : "var(--bg-card)",
                                 color: isSelected ? "var(--success)" : "#475569",
                                 transition: "all 0.15s"
@@ -2936,16 +2979,21 @@ function AdminDashboard() {
 
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "13px" }}>
                     <thead>
-                      <tr style={{ borderBottom: "2px solid #e2e8f0", color: "var(--text-muted)", textAlign: "left" }}>
+                      <tr style={{ borderBottom: "2px solid var(--border-color)", color: "var(--text-muted)", textAlign: "left" }}>
                         <th style={{ padding: "8px" }}>Code</th>
                         <th style={{ padding: "8px" }}>Discount</th>
                         <th style={{ padding: "8px", textAlign: "right" }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {adminOffers.filter(o => !o.endDate || o.endDate >= new Date().toISOString().split("T")[0]).map(o => (
-                        <tr key={o._id || o.id} style={{ borderBottom: "1px solid var(--border-color)" }}>
-                          <td style={{ padding: "8px", fontWeight: "bold" }}>{o.code}</td>
+                      {adminOffers.map(o => {
+                        const isOfferActive = isOfferOrPlanActiveLocal(o, getLocalYMD());
+                        return (
+                        <tr key={o._id || o.id} style={{ borderBottom: "1px solid var(--border-color)", opacity: isOfferActive ? 1 : 0.65 }}>
+                          <td style={{ padding: "8px", fontWeight: "bold" }}>
+                            {o.code}{" "}
+                            {!isOfferActive && <span style={{ fontSize: "10px", background: "#fee2e2", color: "#991b1b", padding: "2px 6px", borderRadius: "4px" }}>Expired/Inactive</span>}
+                          </td>
                           <td style={{ padding: "8px" }}>{o.discount}</td>
                           <td style={{ padding: "8px", textAlign: "right" }}>
                             <button 
@@ -2962,7 +3010,8 @@ function AdminDashboard() {
                                   city: o.city || "",
                                   validServices: o.validServices || "",
                                   minPrice: o.minPrice || "",
-                                  validPeriods: o.validPeriods || ""
+                                  validPeriods: o.validPeriods || "",
+                                  limitPerUser: o.limitPerUser ?? ""
                                 });
                               }}
                               style={{ backgroundColor: "var(--primary)", color: "white", border: "none", padding: "4px 8px", borderRadius: "4px", fontSize: "11px", marginRight: "6px", cursor: "pointer" }}
@@ -2971,12 +3020,13 @@ function AdminDashboard() {
                             </button>
                             <button 
                               onClick={async () => {
-                                if (window.confirm("Permanently remove this seasonal physical coupon?")) {
+                                if (window.confirm("Permanently delete this coupon?")) {
                                   try {
                                      const oid = o._id || o.id;
-                                     await fetch(`/api/offers/${oid}`, { method: "DELETE" });
+                                     const resp = await fetch(`/api/offers/${oid}`, { method: "DELETE", headers: getAuthHeaders() });
+                                     if (!resp.ok) throw new Error("Delete failed");
                                      syncAdminStore();
-                                  } catch(e) { alert("Deletion reject."); }
+                                  } catch(e) { alert("Failed to delete offer."); }
                                 }
                               }}
                               style={{ backgroundColor: "var(--danger)", color: "white", border: "none", padding: "4px 8px", borderRadius: "4px", fontSize: "11px", cursor: "pointer" }}
@@ -2985,7 +3035,8 @@ function AdminDashboard() {
                             </button>
                           </td>
                         </tr>
-                      ))}
+                      );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -2995,19 +3046,19 @@ function AdminDashboard() {
 
           {activeTab === "escrow-payouts" && (
             <div className="fade-in" style={{ animation: "fadeIn 0.3s ease" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--fs-xl, 24px)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
                 <div>
                   <h2 style={{ margin: "0 0 6px", fontWeight: 800, color: "var(--text-main)" }}>Admin Escrow Approvals</h2>
                   <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>Approve & Release locked payments to workers after successful job completion.</p>
                 </div>
-                <div style={{ backgroundColor: "#e0e7ff", padding: "10px 20px", borderRadius: "8px", color: "#4338ca", fontWeight: 700 }}>
+                <div style={{ backgroundColor: "var(--primary-light)", padding: "10px 20px", borderRadius: "8px", color: "#4338ca", fontWeight: 700 }}>
                   🔐 System Hold: ₹{liveRealTimeBookings.filter(b => b.status === "Completed").reduce((a, b) => a + b.price, 0)}
                 </div>
               </div>
 
-              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 20px rgba(0,0,0,0.05)", padding: "var(--fs-xl, 24px)" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "12px", border: "1.5px solid var(--border-color)", boxShadow: "0 4px 20px rgba(0,0,0,0.05)", padding: "24px" }}>
                 {escrowSearch && (
-                  <div style={{ marginBottom: "16px", backgroundColor: "#e0e7ff", padding: "12px 16px", borderRadius: "8px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <div style={{ marginBottom: "16px", backgroundColor: "var(--primary-light)", padding: "12px 16px", borderRadius: "8px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                     <span style={{ fontSize: "14px", color: "#4338ca", fontWeight: 600 }}>
                       🔍 Filtering escrows by Booking ID: <strong>{escrowSearch}</strong>
                     </span>
@@ -3031,7 +3082,7 @@ function AdminDashboard() {
                   if (escrowBookings.length === 0) {
                     return (
                       <div style={{ textAlign: "center", color: "var(--text-secondary)", padding: "48px 0" }}>
-                        <div style={{ fontSize: "48px", marginBottom: "var(--fs-xs, 12px)" }}>⚖️</div>
+                        <div style={{ fontSize: "48px", marginBottom: "12px" }}>⚖️</div>
                         <h3>No matching escrows found.</h3>
                         <p>Awaiting completion signals or try clearing the search filter.</p>
                       </div>
@@ -3074,7 +3125,7 @@ function AdminDashboard() {
                                         border: "none",
                                         padding: "2px 6px",
                                         borderRadius: "4px",
-                                        fontSize: "9px",
+                                        fontSize: "11px",
                                         fontWeight: "bold",
                                         cursor: "pointer"
                                       }}
@@ -3118,13 +3169,13 @@ function AdminDashboard() {
                                                 const errorData = await respAction.json();
                                                 throw new Error(errorData.error || "Server Rejected Release");
                                              }
-                                             showAdminMessage(`💸 FUNDS RELEASED SUCCESSFUL! ₹${b.price} deposited into the Worker wallet.`);
+                                             showAdminMessage(`💸 Funds released successfully! ₹${b.price} deposited into the Worker wallet.`);
                                              
                                              // Force IMMEDIATE Local Visual Update Flawlessly
                                              setLiveRealTimeBookings(prev => prev.map(item => item._id === b._id ? { ...item, status: "Paid Out" } : item));
                                              
                                              // Verify with central registry refresh
-                                             const resp = await fetch("/api/bookings");
+                                             const resp = await fetch("/api/bookings", { headers: getAuthHeaders() });
                                              if (resp.ok) setLiveRealTimeBookings(await resp.json());
                                            } catch(err) { showAdminMessage(`🛑 Release Failed: ${err.message}`, "error"); }
                                         }
@@ -3152,7 +3203,7 @@ function AdminDashboard() {
                                              
                                              setLiveRealTimeBookings(prev => prev.map(item => item._id === b._id ? { ...item, status: "Escrow Declined" } : item));
                                              
-                                             const resp = await fetch("/api/bookings");
+                                             const resp = await fetch("/api/bookings", { headers: getAuthHeaders() });
                                              if (resp.ok) setLiveRealTimeBookings(await resp.json());
                                            } catch(err) { showAdminMessage(`🛑 Decline Failed: ${err.message}`, "error"); }
                                         }
@@ -3179,7 +3230,7 @@ function AdminDashboard() {
 
           {activeTab === "cancellation-refunds" && (
             <div className="fade-in" style={{ animation: "fadeIn 0.3s ease" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--fs-xl, 24px)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
                 <div>
                   <h2 style={{ margin: "0 0 6px", fontWeight: 800, color: "var(--text-main)" }}>⚖️ Cancellation Refund Approvals</h2>
                   <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>Review, Approve, or Decline customer-requested booking cancellations and refunds.</p>
@@ -3189,10 +3240,10 @@ function AdminDashboard() {
                 </div>
               </div>
 
-              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "var(--fs-xs, 12px)", boxShadow: "0 4px 20px rgba(0,0,0,0.05)", padding: "var(--fs-xl, 24px)" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "12px", boxShadow: "0 4px 20px rgba(0,0,0,0.05)", padding: "24px" }}>
                 {liveRealTimeBookings.filter(b => b.status === "Cancellation Pending").length === 0 ? (
                   <div style={{ textAlign: "center", color: "var(--text-secondary)", padding: "48px 0" }}>
-                    <div style={{ fontSize: "48px", marginBottom: "var(--fs-xs, 12px)" }}>⚖️</div>
+                    <div style={{ fontSize: "48px", marginBottom: "12px" }}>⚖️</div>
                     <h3>No pending cancellation refunds.</h3>
                     <p>All client cancellation requests have been processed successfully.</p>
                   </div>
@@ -3240,7 +3291,7 @@ function AdminDashboard() {
                                        
                                        setLiveRealTimeBookings(prev => prev.map(item => item._id === b._id ? { ...item, status: "Cancelled" } : item));
                                        
-                                       const resp = await fetch("/api/bookings");
+                                       const resp = await fetch("/api/bookings", { headers: getAuthHeaders() });
                                        if (resp.ok) setLiveRealTimeBookings(await resp.json());
                                      } catch(err) { showAdminMessage(`🛑 Approval Failed: ${err.message}`, "error"); }
                                   }
@@ -3268,7 +3319,7 @@ function AdminDashboard() {
                                        
                                        setLiveRealTimeBookings(prev => prev.map(item => item._id === b._id ? { ...item, status: "Refund Declined" } : item));
                                        
-                                       const resp = await fetch("/api/bookings");
+                                       const resp = await fetch("/api/bookings", { headers: getAuthHeaders() });
                                        if (resp.ok) setLiveRealTimeBookings(await resp.json());
                                      } catch(err) { showAdminMessage(`🛑 Decline Failed: ${err.message}`, "error"); }
                                   }
@@ -3290,7 +3341,7 @@ function AdminDashboard() {
 
           {activeTab === "sos-alerts" && (
             <div className="fade-in">
-              <h2 style={{ margin: "0 0 24px 0", fontSize: "28px", fontWeight: 850, color: "var(--danger)", display: "flex", alignItems: "center", gap: 12 }}>
+              <h2 style={{ margin: "0 0 24px 0", fontSize: "28px", fontWeight: 800, color: "var(--danger)", display: "flex", alignItems: "center", gap: 12 }}>
                 🆘 Worker SOS Emergency Monitor
               </h2>
               
@@ -3330,12 +3381,12 @@ function AdminDashboard() {
                     <p style={{ margin: 0, fontSize: 14 }}>No active worker emergency distress telemetry feeds currently detected.</p>
                   </div>
                 ) : (
-                  <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xl, 24px)" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
                     {adminNotifications.filter(n => !n.is_read).map((alertItem) => (
                       <div 
                         key={alertItem._id} 
                         style={{ 
-                          border: alertItem.is_read ? "1px solid #e2e8f0" : "3px solid var(--danger)", 
+                          border: alertItem.is_read ? "1px solid var(--border-color)" : "3px solid var(--danger)", 
                           borderRadius: "16px", 
                           padding: "28px", 
                           backgroundColor: alertItem.is_read ? "#fafafa" : "#fff5f5",
@@ -3349,10 +3400,10 @@ function AdminDashboard() {
                             🔴 Live Emergency
                           </span>
                         )}
-                        <div style={{ display: "flex", gap: "var(--fs-xl, 24px)", alignItems: "flex-start" }}>
+                        <div style={{ display: "flex", gap: "24px", alignItems: "flex-start" }}>
                           <div style={{ fontSize: "48px" }}>🚨</div>
                           <div style={{ flex: 1 }}>
-                            <h4 style={{ margin: "0 0 12px", fontSize: "20px", fontWeight: 850, color: "var(--danger)" }}>{alertItem.title}</h4>
+                            <h4 style={{ margin: "0 0 12px", fontSize: "20px", fontWeight: 800, color: "var(--danger)" }}>{alertItem.title}</h4>
                             
                             {(() => {
                               const parseSosMessage = (msgText) => {
@@ -3425,7 +3476,7 @@ function AdminDashboard() {
                                     fontFamily: "'Outfit', 'Inter', sans-serif"
                                   }}>
                                     {/* Initiator Card */}
-                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid #fca5a5", boxShadow: "0 2px 4px rgba(239,68,68,0.05)" }}>
+                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "12px", border: "1.5px solid #fca5a5", boxShadow: "0 2px 4px rgba(239,68,68,0.05)" }}>
                                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
                                         <span style={{ fontSize: "20px" }}>👤</span>
                                         <span style={{ fontSize: "11px", fontWeight: 800, color: "var(--danger)", textTransform: "uppercase", letterSpacing: "0.5px" }}>Distress Initiator</span>
@@ -3435,7 +3486,7 @@ function AdminDashboard() {
                                     </div>
 
                                     {/* Location/Address Card */}
-                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid #fca5a5", boxShadow: "0 2px 4px rgba(239,68,68,0.05)" }}>
+                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "12px", border: "1.5px solid #fca5a5", boxShadow: "0 2px 4px rgba(239,68,68,0.05)" }}>
                                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
                                         <span style={{ fontSize: "20px" }}>📍</span>
                                         <span style={{ fontSize: "11px", fontWeight: 800, color: "var(--danger)", textTransform: "uppercase", letterSpacing: "0.5px" }}>Incident Location / Address</span>
@@ -3447,7 +3498,7 @@ function AdminDashboard() {
                                     </div>
 
                                     {/* Worker Card */}
-                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "var(--fs-xs, 12px)", border: "1px solid var(--border-color)" }}>
+                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "12px", border: "1px solid var(--border-color)" }}>
                                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
                                         <span style={{ fontSize: "20px" }}>👷</span>
                                         <span style={{ fontSize: "11px", fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: "0.5px" }}>Assigned Professional</span>
@@ -3457,7 +3508,7 @@ function AdminDashboard() {
                                     </div>
 
                                     {/* Customer Card */}
-                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "var(--fs-xs, 12px)", border: "1px solid var(--border-color)" }}>
+                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "12px", border: "1px solid var(--border-color)" }}>
                                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
                                         <span style={{ fontSize: "20px" }}>🧑</span>
                                         <span style={{ fontSize: "11px", fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: "0.5px" }}>Customer Details</span>
@@ -3467,7 +3518,7 @@ function AdminDashboard() {
                                     </div>
 
                                     {/* Linked Booking Card */}
-                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "var(--fs-xs, 12px)", border: "1px solid var(--border-color)" }}>
+                                    <div style={{ backgroundColor: "var(--bg-card)", padding: "16px", borderRadius: "12px", border: "1px solid var(--border-color)" }}>
                                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px" }}>
                                         <span style={{ fontSize: "20px" }}>📅</span>
                                         <span style={{ fontSize: "11px", fontWeight: 800, color: "var(--text-secondary)", textTransform: "uppercase", letterSpacing: "0.5px" }}>Linked Booking</span>
@@ -3479,7 +3530,7 @@ function AdminDashboard() {
                               }
 
                               return (
-                                <div style={{ margin: "0 0 20px", color: "var(--text-main)", whiteSpace: "pre-wrap", fontSize: "14px", fontWeight: 600, fontFamily: "'JetBrains Mono', Courier, monospace", backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "var(--fs-xs, 12px)", border: "1.5px solid #e2e8f0", lineHeight: 1.6 }}>
+                                <div style={{ margin: "0 0 20px", color: "var(--text-main)", whiteSpace: "pre-wrap", fontSize: "14px", fontWeight: 600, fontFamily: "'JetBrains Mono', Courier, monospace", backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "12px", border: "1.5px solid #e2e8f0", lineHeight: 1.6 }}>
                                   {alertItem.message}
                                 </div>
                               );
@@ -3529,7 +3580,7 @@ function AdminDashboard() {
                                       fontWeight: 700,
                                       fontSize: "var(--fs-xs, 12px)",
                                       cursor: "pointer",
-                                      marginBottom: "var(--fs-xs, 12px)",
+                                      marginBottom: "12px",
                                       display: "inline-flex",
                                       alignItems: "center",
                                       gap: "8px",
@@ -3540,7 +3591,7 @@ function AdminDashboard() {
                                   </button>
 
                                   {isMapVisible && (
-                                    <div style={{ borderRadius: "var(--fs-xs, 12px)", overflow: "hidden", border: "2px solid var(--danger)", boxShadow: "0 4px 12px rgba(239, 68, 68, 0.12)" }}>
+                                    <div style={{ borderRadius: "12px", overflow: "hidden", border: "2px solid var(--danger)", boxShadow: "0 4px 12px rgba(239, 68, 68, 0.12)" }}>
                                       <div style={{ height: "200px", width: "100%" }}>
                                         {(() => {
                                           const SOSMapResize = () => {
@@ -3624,9 +3675,9 @@ function AdminDashboard() {
           {/* TAB: OVERDUE JOBS MONITOR */}
           {activeTab === "overdue-jobs" && (
             <div className="fade-in" style={{ animation: "fadeIn 0.3s ease" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--fs-xl, 24px)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
                 <div>
-                  <h2 style={{ margin: "0 0 6px", fontWeight: 850, color: "var(--text-main)" }}>⏰ Overdue Jobs Monitor</h2>
+                  <h2 style={{ margin: "0 0 6px", fontWeight: 800, color: "var(--text-main)" }}>⏰ Overdue Jobs Monitor</h2>
                   <p style={{ margin: 0, color: "var(--text-muted)", fontSize: "14px" }}>Bookings where work has started but not completed within 24 hours. Admin can force-cancel and refund the customer.</p>
                 </div>
                 <div style={{ backgroundColor: overdueBookings.length > 0 ? "#fef2f2" : "#f0fdf4", padding: "10px 20px", borderRadius: "8px", color: overdueBookings.length > 0 ? "#dc2626" : "#16a34a", fontWeight: 700, fontSize: "13px" }}>
@@ -3635,22 +3686,22 @@ function AdminDashboard() {
               </div>
 
               {/* Overdue Stats Cards */}
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "16px", marginBottom: "var(--fs-xl, 24px)" }}>
-                <div style={{ backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "var(--fs-xs, 12px)", borderLeft: "4px solid #f59e0b", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "16px", marginBottom: "24px" }}>
+                <div style={{ backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "12px", borderLeft: "4px solid #f59e0b", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
                   <div style={{ fontSize: "11px", color: "var(--warning)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.5px" }}>Currently Started</div>
-                  <div style={{ fontSize: "28px", fontWeight: 850, color: "var(--text-main)", marginTop: "4px" }}>{liveRealTimeBookings.filter(b => b.status === "Started").length}</div>
+                  <div style={{ fontSize: "28px", fontWeight: 800, color: "var(--text-main)", marginTop: "4px" }}>{liveRealTimeBookings.filter(b => b.status === "Started").length}</div>
                 </div>
-                <div style={{ backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "var(--fs-xs, 12px)", borderLeft: "4px solid var(--danger)", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
+                <div style={{ backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "12px", borderLeft: "4px solid var(--danger)", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
                   <div style={{ fontSize: "11px", color: "var(--danger)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.5px" }}>Overdue (&gt;24h)</div>
-                  <div style={{ fontSize: "28px", fontWeight: 850, color: "var(--danger)", marginTop: "4px" }}>{overdueBookings.length}</div>
+                  <div style={{ fontSize: "28px", fontWeight: 800, color: "var(--danger)", marginTop: "4px" }}>{overdueBookings.length}</div>
                 </div>
-                <div style={{ backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "var(--fs-xs, 12px)", borderLeft: "4px solid var(--secondary)", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
+                <div style={{ backgroundColor: "var(--bg-card)", padding: "20px", borderRadius: "12px", borderLeft: "4px solid var(--secondary)", boxShadow: "0 2px 8px rgba(0,0,0,0.04)" }}>
                   <div style={{ fontSize: "11px", color: "var(--secondary)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.5px" }}>Locked Revenue at Risk</div>
-                  <div style={{ fontSize: "28px", fontWeight: 850, color: "var(--text-main)", marginTop: "4px" }}>₹{overdueBookings.reduce((sum, b) => sum + (b.price || 0), 0)}</div>
+                  <div style={{ fontSize: "28px", fontWeight: 800, color: "var(--text-main)", marginTop: "4px" }}>₹{overdueBookings.reduce((sum, b) => sum + (b.price || 0), 0)}</div>
                 </div>
               </div>
 
-              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "var(--fs-xs, 12px)", boxShadow: "0 4px 20px rgba(0,0,0,0.05)", padding: "var(--fs-xl, 24px)" }}>
+              <div style={{ backgroundColor: "var(--bg-card)", borderRadius: "12px", boxShadow: "0 4px 20px rgba(0,0,0,0.05)", padding: "24px" }}>
                 {overdueBookings.length === 0 ? (
                   <div style={{ textAlign: "center", color: "var(--text-secondary)", padding: "60px 0" }}>
                     <div style={{ fontSize: "56px", marginBottom: "16px" }}>✅</div>
@@ -3807,10 +3858,10 @@ function AdminDashboard() {
             </p>
 
             {/* Order & Worker Details Card */}
-            <div style={{ backgroundColor: "var(--bg-card-hover)", borderRadius: "var(--fs-xs, 12px)", padding: "16px", marginBottom: "20px", border: "1px solid var(--border-color)" }}>
+            <div style={{ backgroundColor: "var(--bg-card-hover)", borderRadius: "12px", padding: "16px", marginBottom: "20px", border: "1px solid var(--border-color)" }}>
               <div style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-secondary)", fontWeight: 600, marginBottom: "10px", textTransform: "uppercase", letterSpacing: "0.5px" }}>Order & Worker Details</div>
               
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--fs-xs, 12px)" }}>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
                 {/* Worker */}
                 <div style={{ backgroundColor: "var(--bg-card)", padding: "10px 12px", borderRadius: "8px", border: "1px solid var(--border-color)" }}>
                   <div style={{ fontSize: "11px", color: "var(--text-secondary)", fontWeight: 600, marginBottom: "4px" }}>👷 WORKER</div>
@@ -3850,7 +3901,7 @@ function AdminDashboard() {
               </div>
 
               {/* Complaint Type */}
-              <div style={{ marginTop: "var(--fs-xs, 12px)", padding: "8px 12px", backgroundColor: "var(--danger-light)", borderRadius: "8px", border: "1px solid #fecaca" }}>
+              <div style={{ marginTop: "12px", padding: "8px 12px", backgroundColor: "var(--danger-light)", borderRadius: "8px", border: "1px solid #fecaca" }}>
                 <span style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 700, color: "var(--danger)" }}>
                   ⚠️ {refundModal.complaint.issue_type}: </span>
                 <span style={{ fontSize: "var(--fs-xs, 12px)", color: "#7f1d1d", fontStyle: "italic" }}>
@@ -3870,7 +3921,7 @@ function AdminDashboard() {
                 )}
               </label>
               <div style={{ position: "relative" }}>
-                <span style={{ position: "absolute", left: "var(--fs-xs, 12px)", top: "50%", transform: "translateY(-50%)", fontSize: "16px", fontWeight: 700, color: "var(--text-secondary)" }}>₹</span>
+                <span style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", fontSize: "16px", fontWeight: 700, color: "var(--text-secondary)" }}>₹</span>
                 <input 
                   type="number"
                   min="0"
@@ -3926,7 +3977,7 @@ function AdminDashboard() {
             </div>
 
             {/* Action Buttons */}
-            <div style={{ display: "flex", gap: "var(--fs-xs, 12px)" }}>
+            <div style={{ display: "flex", gap: "12px" }}>
               <button
                 onClick={handleComplaintVerdict}
                 style={{

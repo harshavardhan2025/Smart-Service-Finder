@@ -6,7 +6,9 @@ import Booking from "../models/Booking.js";
 import User from "../models/User.js";
 import Offer from "../models/Offer.js";
 import Plan from "../models/Plan.js";
-import { haversineKm } from "../utils/geoUtils.js";
+import { haversineKm, isValidCoords } from "../utils/geoUtils.js";
+import { getISTDateStr, isOfferOrPlanActive } from "../utils/dateUtils.js";
+import { escapeRegex, isHexObjectId, matchesCity, cleanStr } from "../utils/commonUtils.js";
 
 // Levenshtein distance algorithm for robust character-level spelling correction
 const levenshtein = (a, b) => {
@@ -68,10 +70,14 @@ export const findBestServiceMatch = (queryText) => {
     { name: "Doctors", keywords: ["doctor", "doctr", "medical", "consultation", "physician", "clinic", "sick", "health", "ill", "fever", "pain", "injury", "medicine", "cough", "cold", "flu", "hospital", "patient", "pediatrician", "cardiologist", "dermatologist", "orthopedic", "gynecologist", "fever consultation", "prescription", "general practitioner", "medical specialist", "stomach pain", "headache", "checkup"] }
   ];
 
-  // Fast-path: Check direct substring occurrence of any keyword
+  // Fast-path: Check direct occurrence (use word-boundary regex for short keywords <= 3 chars to avoid false positives!)
   for (const service of servicesList) {
     for (const keyword of service.keywords) {
-      if (qLower.includes(keyword)) {
+      if (keyword.length <= 3) {
+        if (new RegExp(`\\b${escapeRegex(keyword)}\\b`, "i").test(qLower)) {
+          return service.name;
+        }
+      } else if (qLower.includes(keyword)) {
         return service.name;
       }
     }
@@ -84,12 +90,12 @@ export const findBestServiceMatch = (queryText) => {
     "safety", "verified", "time", "hours", "location", "cities", "help", "complaint"
   ]);
 
-  const words = qLower.split(/[\s,./?#@!$%^&*()_+={}[\]|\\:;"'-]+/);
+  const words = qLower.slice(0, 300).split(/[\s,./?#@!$%^&*()_+={}[\]|\\:;"'-]+/);
   let bestService = null;
   let minDistance = Infinity;
 
   for (const w of words) {
-    if (w.length < 3 || stopWords.has(w)) continue;
+    if (w.length < 3 || w.length > 32 || stopWords.has(w)) continue;
 
     for (const service of servicesList) {
       for (const keyword of service.keywords) {
@@ -122,9 +128,12 @@ export const findBestServiceMatch = (queryText) => {
 };
 
 
-// Legacy stub fallback wrapper
+// Dedicated fuzzy city matcher (previous wrapper called findBestServiceMatch which never returned cities!)
 const hasFuzzyWordMatch = (queryText, targetWord) => {
-  return findBestServiceMatch(queryText) === targetWord;
+  const q = String(queryText || "").toLowerCase();
+  const t = String(targetWord || "").toLowerCase().trim();
+  if (!q || !t) return false;
+  return new RegExp(`\\b${escapeRegex(t)}\\b`, "i").test(q);
 };
 
 // Normalize spelling errors, synonyms, symptoms, and specific words to database services
@@ -177,8 +186,11 @@ export const normalizeServiceCategory = (category) => {
 
 // Zhipu JWT signature builder for standard completions
 const generateZhipuToken = (apiKey) => {
-  if (!apiKey || !apiKey.includes(".")) return "";
-  const [id, secret] = apiKey.split(".");
+  if (typeof apiKey !== "string") return "";
+  const dotIdx = apiKey.indexOf(".");
+  if (dotIdx <= 0 || dotIdx === apiKey.length - 1) return "";
+  const id = apiKey.slice(0, dotIdx);
+  const secret = apiKey.slice(dotIdx + 1);
   const timestamp = Date.now();
   const exp = timestamp + 180000; // 3 minutes validity in ms
   
@@ -275,33 +287,25 @@ const findBestSupportMatch = (queryText) => {
 // 🎁 Dynamic Database-Driven Promo & Plans Generator for AI Assistant
 export const getDynamicOffersAndPlansResponse = async (userCity = "") => {
   try {
-    const todayStr = new Date().toISOString().split("T")[0];
-    const rawOffers = await Offer.find({}).lean();
-    const rawPlans = await Plan.find({}).lean();
+    const todayIST = getISTDateStr();
+    const rawOffers = await Offer.find({}).limit(100).lean();
+    const rawPlans = await Plan.find({}).limit(100).lean();
 
-    const uCity = (userCity || "").toLowerCase().trim();
+    const primaryCity = typeof userCity === "string" ? userCity.split(",")[0].trim() : "";
 
-    const activeOffers = rawOffers.filter(o => {
-      if (o.endDate && o.endDate < todayStr) return false;
-      if (!o.city || o.city.trim() === "" || o.city.toLowerCase() === "all") return true;
-      if (!uCity) return true;
-      const cities = o.city.toLowerCase().split(",").map(c => c.trim());
-      return cities.some(c => uCity.includes(c) || c.includes(uCity));
-    });
+    const activeOffers = rawOffers.filter(
+      (o) => isOfferOrPlanActive(o, todayIST) && matchesCity(o.city, primaryCity)
+    );
 
-    const activePlans = rawPlans.filter(p => {
-      if (p.endDate && p.endDate < todayStr) return false;
-      if (!p.city || p.city.trim() === "" || p.city.toLowerCase() === "all") return true;
-      if (!uCity) return true;
-      const cities = p.city.toLowerCase().split(",").map(c => c.trim());
-      return cities.some(c => uCity.includes(c) || c.includes(uCity));
-    });
+    const activePlans = rawPlans.filter(
+      (p) => isOfferOrPlanActive(p, todayIST) && matchesCity(p.city, primaryCity)
+    );
 
-    let text = "Yes! 🎁 Here are the active promo coupons & subscription plans currently live on Workzy:\n\n";
+    let text = "Here are the active promo coupons & subscription plans currently live on Workzy:\n\n";
 
     if (activeOffers.length > 0) {
       text += "🏷️ **Active Promo Coupons:**\n";
-      activeOffers.forEach(o => {
+      activeOffers.forEach((o) => {
         text += `• **${o.code}**: ${o.discount} — ${o.desc || "Valid at checkout"}`;
         if (o.minPrice) text += ` *(Min subtotal: ₹${o.minPrice})*`;
         text += "\n";
@@ -311,10 +315,10 @@ export const getDynamicOffersAndPlansResponse = async (userCity = "") => {
 
     if (activePlans.length > 0) {
       text += "⭐ **Available Service Plans:**\n";
-      activePlans.forEach(p => {
-        const cleanPrice = String(p.price || "").replace("₹", "");
+      activePlans.forEach((p) => {
+        const cleanPrice = String(p.price ?? "").replace(/₹/g, "").trim();
         text += `• **${p.title}**: ₹${cleanPrice}/${p.period || "month"}`;
-        if (p.features && p.features.length > 0) {
+        if (Array.isArray(p.features) && p.features.length > 0) {
           text += ` (${p.features.slice(0, 2).join(", ")})`;
         }
         text += "\n";
@@ -323,15 +327,15 @@ export const getDynamicOffersAndPlansResponse = async (userCity = "") => {
     }
 
     if (activeOffers.length === 0 && activePlans.length === 0) {
-      text = "🎁 We currently have special promotional codes available at checkout! Enter **WORKZY20** for 20% OFF or **WELCOME100** for ₹100 OFF on your booking! 🏷️✨\n\nVisit [Plans & Offers](/plans-offers) to explore all available deals.";
+      text = "There are no active offers or plans listed for your city right now. Check [Plans & Offers](/plans-offers) regularly for upcoming deals!";
     } else {
-      text += "Apply coupon codes directly at checkout or head over to our **[Plans & Offers](/plans-offers)** page to subscribe! 🚀✨";
+      text += "Apply coupon codes directly at checkout or head over to **[Plans & Offers](/plans-offers)** to subscribe!";
     }
 
     return text;
   } catch (err) {
-    console.error("Error generating dynamic offers response:", err);
-    return "🎁 Use promo code **WORKZY20** for 20% OFF or **WELCOME100** for ₹100 OFF at checkout! Visit [Plans & Offers](/plans-offers) to see all active deals.";
+    console.error("Error generating dynamic offers response:", err.message);
+    return "Visit [Plans & Offers](/plans-offers) to view currently active coupons and plans.";
   }
 };
 
@@ -407,18 +411,27 @@ const localAIEngine = (userQuery, userLocation) => {
 
 export const proxyChat = async (req, res) => {
   try {
-    const { messages, lat, lng } = req.body;
+    const rawMessages = Array.isArray(req.body?.messages) ? req.body.messages : null;
+    if (!rawMessages || rawMessages.length === 0) {
+      return res.status(400).json({ error: "messages must be a non-empty array." });
+    }
+    const lastMsg = rawMessages[rawMessages.length - 1];
+    const userQuery = cleanStr(lastMsg?.content, 500);
+    if (!userQuery) {
+      return res.status(400).json({ error: "Message content must be a non-empty string." });
+    }
+
+    const { lat, lng } = req.body;
     const apiKey = process.env.AI_API_KEY || "";
 
-    // Extract user query and detected location from system context
-    const userQuery = messages[messages.length - 1]?.content || "";
-    const systemMsg = messages.find(m => m.role === "system")?.content || "";
-    
-    // Simple regex extraction of user location from system prompt
-    let userLocation = "Kakinada";
-    const locMatch = systemMsg.match(/located near:\s*([^.]+)/i);
-    if (locMatch) {
-      userLocation = locMatch[1].trim();
+    // Extract detected location safely from dedicated field or system context
+    let userLocation = cleanStr(req.body?.location, 100) || "Kakinada";
+    if (!req.body?.location) {
+      const systemMsg = rawMessages.find((m) => m?.role === "system" && typeof m?.content === "string")?.content || "";
+      const locMatch = systemMsg.slice(0, 1000).match(/located near:\s*([^\n.]+)/i);
+      if (locMatch) {
+        userLocation = cleanStr(locMatch[1], 80) || "Kakinada";
+      }
     }
 
     // 📍 DYNAMIC DATABASE-DRIVEN GEOLOCATION INTERCEPTOR
@@ -428,58 +441,49 @@ export const proxyChat = async (req, res) => {
       userQuery.toLowerCase().includes("famous local areas") ||
       userQuery.toLowerCase().includes("nearby famous")
     ) {
-      let searchCity = userLocation.split(",")[0].trim();
+      let searchCity = userLocation.split(",")[0].trim().slice(0, 80);
       const cityMatch = userQuery.match(/user is at\s*["']([^"']+)["']/i);
       if (cityMatch) {
-        searchCity = cityMatch[1].split(",")[0].trim();
+        searchCity = cityMatch[1].split(",")[0].trim().slice(0, 80);
       }
 
-      console.log(`🤖 [AI GEOLOCATION INTERCEPTOR] Extracting active worker neighborhoods from database for: "${searchCity}"...`);
-      const activeWorkersInCity = await Worker.find({
-        city: new RegExp(searchCity, "i"),
-        status: "Active"
-      }).select("location").lean();
+      const activeWorkersInCity = searchCity
+        ? await Worker.find({
+            city: new RegExp(escapeRegex(searchCity), "i"),
+            status: "Active"
+          }).select("location").limit(100).lean()
+        : [];
 
-      // Extract unique location neighborhoods (case-insensitive deduplication, ignoring the base city name)
       const seenLocs = new Set();
       const uniqueLocs = [];
       for (const w of activeWorkersInCity) {
         if (w.location) {
           const cleanLoc = w.location.trim();
           const lowerLoc = cleanLoc.toLowerCase();
-          if (
-            lowerLoc !== searchCity.toLowerCase() &&
-            !seenLocs.has(lowerLoc)
-          ) {
+          if (lowerLoc !== searchCity.toLowerCase() && !seenLocs.has(lowerLoc)) {
             seenLocs.add(lowerLoc);
             uniqueLocs.push(cleanLoc);
           }
         }
       }
 
-      // Fallback pre-populated lists in case the database is empty for the target city
-      let fallbackAreas = "Danavaipeta, Pushkar Ghat, Bommarillu";
-      if (searchCity.toLowerCase().includes("kakinada")) {
+      let fallbackAreas = "Central Area, Main Road, Market Junction";
+      const scLower = searchCity.toLowerCase();
+      if (scLower.includes("rajahmundry")) {
+        fallbackAreas = "Danavaipeta, Pushkar Ghat, Bommarillu";
+      } else if (scLower.includes("kakinada")) {
         fallbackAreas = "Bhanugudi Junction, Jagannaickpur, Suryaraopeta";
-      } else if (searchCity.toLowerCase().includes("delhi")) {
+      } else if (scLower.includes("delhi")) {
         fallbackAreas = "Connaught Place, Karol Bagh, Vasant Kunj";
-      } else if (searchCity.toLowerCase().includes("hyderabad")) {
+      } else if (scLower.includes("hyderabad")) {
         fallbackAreas = "Gachibowli, Jubilee Hills, Madhapur";
-      } else if (searchCity.toLowerCase().includes("mumbai")) {
+      } else if (scLower.includes("mumbai")) {
         fallbackAreas = "Andheri, Bandra, Colaba";
       }
 
       const finalAreas = uniqueLocs.length >= 2 ? uniqueLocs.slice(0, 3).join(", ") : fallbackAreas;
-      console.log(`🤖 [AI GEOLOCATION INTERCEPTOR] Resolved areas from database: "${finalAreas}"`);
-
       return res.status(200).json({
-        choices: [
-          {
-            message: {
-              content: finalAreas
-            }
-          }
-        ],
+        choices: [{ message: { content: finalAreas } }],
         workers: [],
         category: null
       });
@@ -533,27 +537,23 @@ Do not include any markdown formatting, no \`\`\`json wrappers. Respond with ONL
         });
 
         const data = await response.json();
-        console.log("🛰️ [ZHIPU AI API RESPONSE]:", JSON.stringify(data, null, 2));
 
-        if (response.ok) {
-          if (data.choices && data.choices.length > 0) {
-            rawResponseText = data.choices[0].message.content;
-            try {
-              const jsonMatch = rawResponseText.match(/\{[\s\S]*\}/);
-              if (jsonMatch) {
-                parsedResult = JSON.parse(jsonMatch[0].trim());
-              } else {
-                const cleaned = rawResponseText.replace(/```json/gi, "").replace(/```/g, "").trim();
-                parsedResult = JSON.parse(cleaned);
-              }
-            } catch (err) {
-              console.warn("JSON parse fail from Zhipu:", err.message);
+        if (response.ok && Array.isArray(data.choices) && data.choices.length > 0) {
+          rawResponseText = typeof data.choices[0]?.message?.content === "string" ? data.choices[0].message.content : "";
+          try {
+            const jsonMatch = rawResponseText.match(/\{[\s\S]*\}/);
+            const candidate = JSON.parse((jsonMatch ? jsonMatch[0] : rawResponseText.replace(/```json/gi, "").replace(/```/g, "")).trim());
+            if (candidate && typeof candidate === "object") {
+              parsedResult = {
+                workerSearch: Boolean(candidate.workerSearch),
+                service: typeof candidate.service === "string" ? candidate.service.slice(0, 80) : null,
+                city: typeof candidate.city === "string" ? candidate.city.slice(0, 80) : null,
+                aiResponse: typeof candidate.aiResponse === "string" ? candidate.aiResponse.slice(0, 1200) : "",
+              };
             }
-          } else if (data.error) {
-            console.warn("Zhipu AI returned API Error:", data.error.message);
+          } catch (err) {
+            console.warn("JSON parse fail from LLM:", err.message);
           }
-        } else {
-          console.warn(`Zhipu AI endpoint returned HTTP ${response.status}`);
         }
       } catch (netError) {
         console.warn("Zhipu AI Connection Timeout or Network Failure:", netError.message);
@@ -567,17 +567,10 @@ Do not include any markdown formatting, no \`\`\`json wrappers. Respond with ONL
       parsedResult = localAIEngine(userQuery, userLocation);
     }
 
-    // 🎁 DYNAMIC DATABASE INTERCEPTOR FOR OFFERS & PLANS QUERIES
-    const qLower = userQuery.toLowerCase();
+    // 🎁 DYNAMIC DATABASE INTERCEPTOR FOR OFFERS & PLANS QUERIES (word-boundary avoids "plant"/"explanation")
     if (
       parsedResult.aiResponse === "__DYNAMIC_OFFERS_RESPONSE__" ||
-      (!parsedResult.workerSearch && (
-        qLower.includes("offer") ||
-        qLower.includes("coupon") ||
-        qLower.includes("promo") ||
-        qLower.includes("discount") ||
-        qLower.includes("plan")
-      ))
+      (!parsedResult.workerSearch && /\b(offer|coupon|promo|discount|plan)s?\b/i.test(userQuery))
     ) {
       parsedResult.aiResponse = await getDynamicOffersAndPlansResponse(userLocation);
     }
@@ -585,60 +578,62 @@ Do not include any markdown formatting, no \`\`\`json wrappers. Respond with ONL
     let workers = [];
     let matchedCategory = normalizeServiceCategory(parsedResult.service);
 
-    // If AI identified a service lookup request, query database dynamically
     if (parsedResult.workerSearch && matchedCategory) {
-      let searchCity = parsedResult.city;
+      let searchCity = typeof parsedResult.city === "string" ? parsedResult.city.trim().slice(0, 80) : "";
       if (!searchCity) {
         const qLower = userQuery.toLowerCase();
         const citiesList = ["kakinada", "rajahmundry", "bangalore", "hyderabad", "mumbai", "delhi", "new delhi", "chennai", "pune", "kolkata"];
         for (const c of citiesList) {
-          if (qLower.includes(c)) {
+          if (new RegExp(`\\b${escapeRegex(c)}\\b`, "i").test(qLower)) {
             searchCity = c === "delhi" ? "New Delhi" : c.charAt(0).toUpperCase() + c.slice(1);
             break;
           }
         }
       }
       if (!searchCity) {
-        searchCity = userLocation.split(",")[0].trim();
+        searchCity = userLocation.split(",")[0].trim().slice(0, 80);
       }
-      
+
       const filter = {
-        service: new RegExp(matchedCategory, "i"),
+        service: new RegExp(escapeRegex(matchedCategory), "i"),
         status: "Active"
       };
 
       if (searchCity && !searchCity.toLowerCase().includes("unknown")) {
-        filter.city = new RegExp(searchCity, "i");
+        filter.city = new RegExp(escapeRegex(searchCity), "i");
       }
 
-      let allWorkers = await Worker.find(filter).lean();
-      
-      if (lat && lng) {
-        const userLat = parseFloat(lat);
-        const userLng = parseFloat(lng);
-        if (!isNaN(userLat) && !isNaN(userLng)) {
-          allWorkers = allWorkers.filter(w => {
-            if (w.lat === undefined || w.lon === undefined || w.lat === null || w.lon === null) {
-              return false; // Skip if no coords
-            }
-            const distanceKm = haversineKm(userLat, userLng, w.lat, w.lon);
-            w.distanceKm = distanceKm;
-            return distanceKm <= 40;
-          }).sort((a, b) => a.distanceKm - b.distanceKm);
+      // Public projection ONLY — never leak email, phone, walletBalance, or ratingSum!
+      let allWorkers = await Worker.find(filter)
+        .select("_id name service city location lat lon rating reviews price status experience")
+        .limit(200)
+        .lean();
+
+      const hasCoords = lat !== undefined && lat !== null && lng !== undefined && lng !== null;
+      if (hasCoords) {
+        const userLat = Number(lat);
+        const userLng = Number(lng);
+        if (isValidCoords(userLat, userLng)) {
+          allWorkers = allWorkers
+            .map((w) => {
+              if (!isValidCoords(w.lat, w.lon)) return null;
+              const distanceKm = haversineKm(userLat, userLng, w.lat, w.lon);
+              if (distanceKm === null || distanceKm > 40) return null;
+              return { ...w, distanceKm: Math.round(distanceKm * 10) / 10 };
+            })
+            .filter(Boolean)
+            .sort((a, b) => a.distanceKm - b.distanceKm);
         } else {
           allWorkers = allWorkers.sort((a, b) => (b.rating || 0) - (a.rating || 0));
         }
       } else {
         allWorkers = allWorkers.sort((a, b) => (b.rating || 0) - (a.rating || 0));
       }
-      
+
       workers = allWorkers.slice(0, 3);
 
-      // No workers found in the target city
       if (workers.length === 0) {
-        if (parsedResult.aiResponse) {
-          parsedResult.aiResponse = `I couldn't find any experts directly in ${searchCity} for **${matchedCategory}** at the moment. Please try searching in a different nearby city!`;
-        }
+        parsedResult.aiResponse = `I couldn't find any experts directly in ${searchCity || "your area"} for **${matchedCategory}** at the moment. Please try searching in a nearby city!`;
       }
     }
 
@@ -674,15 +669,16 @@ const resolveBookingParticipant = async (reqUser, booking) => {
   let isWorker = false;
   let worker = null;
   try {
-    worker = await Worker.findById(booking.worker_id);
+    if (isHexObjectId(booking.worker_id)) {
+      worker = await Worker.findById(booking.worker_id).lean();
+    }
     if (worker) {
       const workerEmail = (worker.email || "").toLowerCase();
-      // Match by email (most reliable since Worker._id ≠ User._id)
-      if (userEmail && workerEmail && userEmail === workerEmail) {
+      if (reqUser.workerProfileId && reqUser.workerProfileId.toString() === worker._id.toString()) {
         isWorker = true;
-      }
-      // Also match by direct ID (fallback for edge cases)
-      if (worker._id.toString() === userId) {
+      } else if (userEmail && workerEmail && userEmail === workerEmail) {
+        isWorker = true;
+      } else if (worker._id.toString() === userId) {
         isWorker = true;
       }
     }
@@ -691,20 +687,15 @@ const resolveBookingParticipant = async (reqUser, booking) => {
   }
 
   // 2. Check if this user is the CUSTOMER for this booking
-  let isCustomer = false;
-  // Direct ID match (customer_id is stored as a string in Booking schema)
-  if (userId === booking.customer_id?.toString()) {
-    isCustomer = true;
-  }
-  // Email-based fallback: look up the customer's User record and compare emails
-  if (!isCustomer && userEmail) {
+  let isCustomer = userId === booking.customer_id?.toString();
+  if (!isCustomer && userEmail && isHexObjectId(booking.customer_id)) {
     try {
-      const customerUser = await User.findById(booking.customer_id);
-      if (customerUser && (customerUser.email || "").toLowerCase() === userEmail) {
+      const customerUser = await User.findById(booking.customer_id).select("email").lean();
+      if (customerUser?.email && customerUser.email.toLowerCase() === userEmail) {
         isCustomer = true;
       }
-    } catch (e) {
-      // customer_id may not be a valid ObjectId, that's OK
+    } catch {
+      // ignore legacy IDs
     }
   }
 
@@ -715,111 +706,88 @@ const resolveBookingParticipant = async (reqUser, booking) => {
 export const getBookingMessages = async (req, res) => {
   try {
     const { bookingId } = req.params;
-    if (!bookingId || !mongoose.Types.ObjectId.isValid(bookingId)) {
+    if (!isHexObjectId(bookingId)) {
       return res.status(400).json({ error: "Invalid booking ID format" });
     }
-    const booking = await Booking.findById(bookingId);
+    const booking = await Booking.findById(bookingId).lean();
     if (!booking) {
       return res.status(404).json({ error: "Booking not found" });
     }
 
     const { isWorker, isCustomer } = await resolveBookingParticipant(req.user, booking);
-
-    console.log("💬 [Chat GET Auth]", {
-      bookingId,
-      userId: req.user?._id?.toString(),
-      userEmail: req.user?.email,
-      booking_customer_id: booking.customer_id,
-      booking_worker_id: booking.worker_id,
-      isWorker,
-      isCustomer
-    });
-
-    if (!isWorker && !isCustomer) {
+    if (!isWorker && !isCustomer && req.user.role !== "admin") {
       return res.status(403).json({ error: "Access denied. You are not a participant in this booking." });
     }
 
-    const messages = await Message.find({ booking_id: bookingId }).sort({ createdAt: 1 }).lean();
-    res.status(200).json(messages);
+    const messages = await Message.find({ booking_id: bookingId })
+      .sort({ createdAt: 1, timestamp: 1 })
+      .limit(200)
+      .lean();
+    return res.status(200).json(messages);
   } catch (err) {
-    console.error("Error fetching booking messages:", err);
-    res.status(500).json({ error: err.message });
+    console.error("Error fetching booking messages:", err.message);
+    return res.status(500).json({ error: "Failed to load chat messages." });
   }
 };
 
 export const sendBookingMessage = async (req, res) => {
   try {
     const { bookingId } = req.params;
-    const { text } = req.body;
-
-    if (!text || text.trim() === "") {
+    if (typeof req.body?.text !== "string") {
+      return res.status(400).json({ error: "Message text must be a string." });
+    }
+    const text = req.body.text.trim();
+    if (!text) {
       return res.status(400).json({ error: "Message text cannot be empty" });
     }
+    if (text.length > 2000) {
+      return res.status(400).json({ error: "Message cannot exceed 2000 characters." });
+    }
 
-    if (!bookingId || !mongoose.Types.ObjectId.isValid(bookingId)) {
+    if (!isHexObjectId(bookingId)) {
       return res.status(400).json({ error: "Invalid booking ID format" });
     }
 
-    const booking = await Booking.findById(bookingId);
+    const booking = await Booking.findById(bookingId).lean();
     if (!booking) {
       return res.status(404).json({ error: "Booking not found" });
     }
 
-    // Chat is restricted to executing bookings (Accepted, On the Way, Started)
     const activeStatuses = ["Accepted", "On the Way", "Started"];
     if (!activeStatuses.includes(booking.status)) {
       return res.status(400).json({ error: `Chat is only available during active job execution. Current status: ${booking.status}` });
     }
 
     const { isWorker, isCustomer, worker } = await resolveBookingParticipant(req.user, booking);
-
-    console.log("💬 [Chat POST Auth]", {
-      bookingId,
-      userId: req.user?._id?.toString(),
-      userEmail: req.user?.email,
-      isWorker,
-      isCustomer
-    });
-
     if (!isWorker && !isCustomer) {
       return res.status(403).json({ error: "Access denied. You are not a participant in this booking." });
     }
 
-    // Resolve sender and receiver IDs consistently
-    // sender_id and receiver_id always use User collection IDs for consistency
-    let sender_id, receiver_id;
+    let sender_id = req.user._id.toString();
+    let receiver_id = booking.customer_id.toString();
     if (isCustomer) {
-      // Customer sends → sender is customer's User._id, receiver is worker's User._id
-      sender_id = req.user._id.toString();
       if (worker) {
-        const workerUser = await User.findOne({ email: worker.email });
+        const orConds = [{ workerProfileId: worker._id }];
+        if (worker.email) {
+          orConds.push({ email: new RegExp(`^${escapeRegex(worker.email)}$`, "i") });
+        }
+        const workerUser = await User.findOne({ $or: orConds }).select("_id").lean();
         receiver_id = workerUser ? workerUser._id.toString() : booking.worker_id.toString();
       } else {
         receiver_id = booking.worker_id.toString();
       }
-    } else {
-      // Worker sends → sender is worker's User._id, receiver is customer's User._id
-      sender_id = req.user._id.toString();
-      receiver_id = booking.customer_id.toString();
     }
 
     const message = await Message.create({
       booking_id: bookingId,
       sender_id,
       receiver_id,
-      text: text.trim()
+      text,
     });
 
-    console.log("💬 [Chat Message Created]", {
-      messageId: message._id,
-      sender_id,
-      receiver_id,
-      text: text.trim().substring(0, 50)
-    });
-
-    res.status(201).json(message);
+    return res.status(201).json(message);
   } catch (err) {
-    console.error("Error sending booking message:", err);
-    res.status(500).json({ error: err.message });
+    console.error("Error sending booking message:", err.message);
+    return res.status(500).json({ error: "Failed to send message." });
   }
 };

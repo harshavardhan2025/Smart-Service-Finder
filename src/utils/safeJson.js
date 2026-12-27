@@ -1,10 +1,13 @@
-// Parse API response safely — falls back gracefully when backend returns non-JSON
+// Parse API response safely — falls back gracefully when backend returns empty or non-JSON
 const safeJson = async (response) => {
-  const ct = response.headers.get("content-type") || "";
-  if (ct.includes("application/json")) return response.json();
-  const text = await response.text();
-  console.error("Non-JSON response:", text.slice(0, 200));
-  return { error: "Server is unreachable – please try again shortly." };
+  try {
+    const text = await response.text();
+    if (!text || !text.trim()) return {};
+    return JSON.parse(text);
+  } catch (err) {
+    console.error("Non-JSON or empty response:", err.message);
+    return { error: "Server is unreachable – please try again shortly." };
+  }
 };
 
 export default safeJson;

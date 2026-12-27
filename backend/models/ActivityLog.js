@@ -11,5 +11,8 @@ const activityLogSchema = new mongoose.Schema({
   timestamp: { type: Date, default: Date.now }
 }, { timestamps: true });
 
+activityLogSchema.index({ user_id: 1, timestamp: -1 });
+activityLogSchema.index({ timestamp: -1 });
+
 const ActivityLog = mongoose.model("ActivityLog", activityLogSchema);
 export default ActivityLog;

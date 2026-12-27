@@ -18,6 +18,7 @@ const callSessionSchema = new mongoose.Schema({
 callSessionSchema.index({ booking_id: 1, status: 1 });
 callSessionSchema.index({ callee_id: 1, status: 1 });
 callSessionSchema.index({ caller_id: 1, status: 1 });
+callSessionSchema.index({ status: 1, createdAt: 1 });
 
 const CallSession = mongoose.model("CallSession", callSessionSchema);
 export default CallSession;

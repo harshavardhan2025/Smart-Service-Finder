@@ -21,5 +21,9 @@ const sosAlertSchema = new mongoose.Schema({
   resolvedAt: { type: Date }
 }, { timestamps: true });
 
+sosAlertSchema.index({ status: 1, createdAt: -1 });
+sosAlertSchema.index({ user_id: 1, createdAt: -1 });
+sosAlertSchema.index({ createdAt: -1 });
+
 const SosAlert = mongoose.model("SosAlert", sosAlertSchema);
 export default SosAlert;

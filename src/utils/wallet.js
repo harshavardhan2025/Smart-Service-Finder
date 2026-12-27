@@ -1,16 +1,22 @@
-// Wallet balance is stored in localStorage and synced via a custom event
+import { getAuthToken } from "./common";
+
+// Display cache only — authoritative balance ALWAYS comes from server (`user.walletBalance`).
 export const getWalletBalance = () => {
   try {
     const val = localStorage.getItem("userWalletBalance");
-    if (val !== null && !isNaN(parseFloat(val))) return parseFloat(val);
+    if (val !== null && val.trim() !== "") {
+      const parsed = Number.parseFloat(val);
+      if (Number.isFinite(parsed) && parsed >= 0) return parsed;
+    }
   } catch {}
-  return 5000;
+  return 0;
 };
 
 export const setWalletBalance = (newBalance) => {
-  const rounded = Math.max(0, Math.round(newBalance * 100) / 100);
+  const num = Number(newBalance);
+  const rounded = Number.isFinite(num) ? Math.max(0, Math.round(num * 100) / 100) : 0;
   try {
-    localStorage.setItem("userWalletBalance", rounded);
+    localStorage.setItem("userWalletBalance", String(rounded));
     window.dispatchEvent(new CustomEvent("walletUpdated", { detail: { balance: rounded } }));
   } catch {}
   return rounded;
@@ -18,16 +24,19 @@ export const setWalletBalance = (newBalance) => {
 
 export const syncWalletFromServer = async () => {
   try {
-    const token = sessionStorage.getItem("authToken");
+    const token = getAuthToken();
     if (!token) return getWalletBalance();
 
     const res = await fetch("/api/users/me", {
-      headers: { Authorization: `Bearer ${token}` }
+      headers: { Authorization: `Bearer ${token}` },
     });
     if (res.ok) {
       const user = await res.json();
-      if (user && user.walletBalance !== undefined && !isNaN(user.walletBalance)) {
+      if (user && typeof user.walletBalance === "number" && Number.isFinite(user.walletBalance)) {
         setWalletBalance(user.walletBalance);
+        if (Array.isArray(user.subscriptions)) {
+          localStorage.setItem("userSubscriptions", JSON.stringify(user.subscriptions));
+        }
         return user.walletBalance;
       }
     }
@@ -37,39 +46,17 @@ export const syncWalletFromServer = async () => {
   return getWalletBalance();
 };
 
-const logTransaction = async (payload) => {
-  try {
-    await fetch("/api/transactions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    });
-  } catch (e) {
-    console.error("Transaction log error:", e);
-  }
+// Local UI balance update helpers (authoritative debits/credits happen strictly inside server endpoints)
+export const addToWallet = async (amount) => {
+  const synced = await syncWalletFromServer();
+  void amount;
+  return synced;
 };
 
-export const addToWallet = async (amount, reason = "Top Up", method = "Wallet Credit") => {
-  const updated = getWalletBalance() + amount;
-  setWalletBalance(updated);
-  await logTransaction({
-    customer: sessionStorage.getItem("userName") || "User",
-    worker: "System Admin", service: `Wallet Credit: ${reason}`,
-    amount, method, status: "Refunded",
-  });
-  return updated;
-};
-
-export const deductFromWallet = async (amount, reason = "Payment", method = "Wallet") => {
+export const deductFromWallet = async (amount) => {
   const current = getWalletBalance();
-  if (current < amount)
+  if (current < amount) {
     return { success: false, balance: current, error: `Insufficient balance. Required ₹${amount}, Available ₹${current}` };
-  const updated = current - amount;
-  setWalletBalance(updated);
-  await logTransaction({
-    customer: sessionStorage.getItem("userName") || "User",
-    worker: "System Admin", service: `Wallet Debit: ${reason}`,
-    amount, method, status: "Paid",
-  });
-  return { success: true, balance: updated };
+  }
+  return { success: true, balance: current };
 };

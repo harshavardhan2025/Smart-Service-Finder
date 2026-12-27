@@ -98,11 +98,11 @@ function UserLocationMap({ isLoggedIn }) {
         onClick={handleToggle}
       >
 
-        <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
 
           <div style={{
 
-            width: "44px", height: "44px", borderRadius: "var(--fs-xs, 12px)",
+            width: "44px", height: "44px", borderRadius: "12px",
 
             background: "linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%)",
 
@@ -228,6 +228,12 @@ function UserDashboard() {
 
   const timerRef = useRef(null);
 
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+    };
+  }, []);
+
   const startSosCountdown = () => {
 
     if (!isLoggedIn) {
@@ -322,11 +328,15 @@ function UserDashboard() {
 
       
 
+      const _tok = sessionStorage.getItem("authToken") || "";
       const res = await fetch("/api/security/sos", {
 
         method: "POST",
 
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(_tok ? { Authorization: `Bearer ${_tok}` } : {})
+        },
 
         body: JSON.stringify({
 
@@ -416,7 +426,7 @@ function UserDashboard() {
 
         setRecommendations(["Plumbing", "Electrical", "AC Repair"]); // default preview services
 
-        setRecBasis("💡 Standard recommended expert utilities for you");
+        setRecBasis("Standard recommended expert utilities for you");
 
         setLoading(false);
 
@@ -432,13 +442,17 @@ function UserDashboard() {
 
         if (!currentUserId) return;
 
-        // A & B: Fetch Bookings and Transactions concurrently (Fast DB queries)
+        const token = sessionStorage.getItem("authToken") || "";
+        const authHdr = token ? { Authorization: `Bearer ${token}` } : {};
 
-        const [bookingResp, txnResp] = await Promise.all([
+        // A, B & C: Fetch Bookings, Transactions & authoritative User Profile concurrently
+        const [bookingResp, txnResp, meResp] = await Promise.all([
 
-          fetch(`/api/bookings?customer_id=${currentUserId}`),
+          fetch(`/api/bookings?customer_id=${encodeURIComponent(currentUserId)}`, { headers: authHdr }),
 
-          fetch(`/api/transactions?customer=${encodeURIComponent(currentUserName)}`)
+          fetch(`/api/transactions?customer=${encodeURIComponent(currentUserName)}`, { headers: authHdr }),
+
+          fetch(`/api/users/me`, { headers: authHdr })
 
         ]);
 
@@ -446,119 +460,90 @@ function UserDashboard() {
 
           const bookingsData = await bookingResp.json();
 
-          setBookings(bookingsData.slice(0, 5)); // Top 5 recent
+          if (Array.isArray(bookingsData)) setBookings(bookingsData.slice(0, 5));
 
+        }
+
+        let serverUser = null;
+        if (meResp.ok) {
+          serverUser = await meResp.json();
+          if (serverUser && typeof serverUser.walletBalance === "number" && Number.isFinite(serverUser.walletBalance)) {
+            setWallet(serverUser.walletBalance);
+            localStorage.setItem("userWalletBalance", String(serverUser.walletBalance));
+          }
+          if (serverUser && Array.isArray(serverUser.subscriptions)) {
+            localStorage.setItem("userSubscriptions", JSON.stringify(serverUser.subscriptions));
+            const nowMs = Date.now();
+            const liveSubs = serverUser.subscriptions.filter((sub) => {
+              if (!sub || String(sub.status || "").toLowerCase() !== "active") return false;
+              if (!sub.expiryDate) return true;
+              const d = new Date(sub.expiryDate);
+              return !Number.isNaN(d.getTime()) && d.getTime() > nowMs;
+            }).map((sub) => ({
+              _id: sub._id || sub.planTitle,
+              service: `Plan Subscription: ${sub.planTitle}`,
+              expiryDate: sub.expiryDate,
+              status: sub.status,
+              createdAt: sub.startDate,
+            }));
+            setActivePlans(liveSubs);
+          }
         }
 
         if (txnResp.ok) {
 
           const txnData = await txnResp.json();
 
-          // Deduplicate transactions by creating a composite key (to prevent simulation loops from flooding the UI)
+          if (Array.isArray(txnData)) {
+            const uniqueTxns = [];
+            const seenTxns = new Set();
 
-          const uniqueTxns = [];
-
-          const seenTxns = new Set();
-
-          for(const t of txnData) {
-
-            const key = `${t.service}-${t.amount}-${t.status}-${new Date(t.createdAt).toDateString()}`;
-
-            if (!seenTxns.has(key)) {
-
-              seenTxns.add(key);
-
-              uniqueTxns.push(t);
-
-            }
-
-          }
-
-          setTransactions(uniqueTxns.slice(0, 5)); // Top 5 unique recent
-
-          
-
-          // Extract active plans from transactions with strict validity/expiration checks (monthly = 30 days, annual = 365 days)
-
-          const activePlansFiltered = txnData.filter(t => {
-
-            if (t.service && t.service.startsWith("Plan Subscription:")) {
-
-              const planTitle = t.service.replace("Plan Subscription:", "").trim();
-
-              if (t.createdAt) {
-
-                const txDate = new Date(t.createdAt);
-
-                let daysValid = 30; // default monthly
-
-                if (planTitle.toLowerCase().includes("annual") || planTitle.toLowerCase().includes("year")) {
-
-                  daysValid = 365; // annual plan
-
-                }
-
-                const expiryDate = new Date(txDate.getTime() + daysValid * 24 * 60 * 60 * 1000);
-
-                return expiryDate > new Date();
-
+            for (const t of txnData) {
+              const dtStr = t.createdAt && !Number.isNaN(new Date(t.createdAt).getTime()) ? new Date(t.createdAt).toDateString() : "";
+              const key = `${t.service}-${t.amount}-${t.status}-${dtStr}`;
+              if (!seenTxns.has(key)) {
+                seenTxns.add(key);
+                uniqueTxns.push(t);
               }
-
-              return true; // Keep legacy subscriptions without timestamps
-
             }
 
-            return false;
+            setTransactions(uniqueTxns.slice(0, 5));
 
-          });
-
-          
-
-          // Deduplicate plans so the user doesn't see "Annual Plan" repeated 9 times
-
-          const uniquePlans = [];
-
-          const seenPlans = new Set();
-
-          for (const plan of activePlansFiltered) {
-
-            if (!seenPlans.has(plan.service)) {
-
-              seenPlans.add(plan.service);
-
-              uniquePlans.push(plan);
-
+            // Fallback active plan display strictly for legacy records when serverUser.subscriptions is empty
+            if (!serverUser || !Array.isArray(serverUser.subscriptions) || serverUser.subscriptions.length === 0) {
+              const now = new Date();
+              const activePlansFiltered = txnData.filter((t) => {
+                if (t.isExpired === true || t.status === "Refunded" || t.status === "Failed") return false;
+                if (!t.service || !/^plan subscription:/i.test(t.service)) return false;
+                if (t.expiresAt) {
+                  const exp = new Date(t.expiresAt);
+                  return !Number.isNaN(exp.getTime()) && exp.getTime() > now.getTime();
+                }
+                if (t.createdAt) {
+                  const txDate = new Date(t.createdAt);
+                  if (Number.isNaN(txDate.getTime())) return false;
+                  const planTitle = t.service.replace(/^plan subscription:\s*/i, "").trim().toLowerCase();
+                  const daysValid = (planTitle.includes("annual") || planTitle.includes("year")) ? 365 : 30;
+                  return txDate.getTime() + daysValid * 86400000 > now.getTime();
+                }
+                return false;
+              });
+              const uniquePlans = [];
+              const seenPlans = new Set();
+              for (const plan of activePlansFiltered) {
+                if (!seenPlans.has(plan.service)) {
+                  seenPlans.add(plan.service);
+                  uniquePlans.push(plan);
+                }
+              }
+              setActivePlans(uniquePlans);
             }
-
           }
-
-          setActivePlans(uniquePlans);
-
-          
-
-          // Calculate Wallet sum dynamically from authentic transaction ledger
-
-          const total = txnData.reduce((acc, t) => {
-
-             // 🏦 Intelligent Accounting: Standard payouts deduct, but Refunding and Cashbacks strictly ADD velocity!
-
-             const isAdd = t.status === "Refunded" || t.status === "Added" || t.method === "Cashback" || t.method === "Reward" || t.method === "Wallet Topup";
-
-             return isAdd ? acc + t.amount : acc - t.amount;
-
-          }, 1000); // Base assumed balance
-
-          setWallet(total > 0 ? total : 650); // Fallback placeholder
-
         }
-
-        // Unblock the UI immediately after core data is loaded!
 
         setLoading(false);
 
-        // C. Fetch AI-Powered Recommendations in the background (Slow AI API call)
-
-        fetch(`/api/ai/recommendations?user_id=${currentUserId}`)
+        fetch(`/api/ai/recommendations?user_id=${encodeURIComponent(currentUserId)}`, { headers: authHdr })
 
           .then(async (recResp) => {
 
@@ -580,7 +565,7 @@ function UserDashboard() {
 
       } catch (err) {
 
-        console.error("❌ Dashboard Hydration Error:", err);
+        console.error("Dashboard Hydration Error:", err);
 
         setLoading(false);
 
@@ -596,28 +581,29 @@ function UserDashboard() {
 
   const displayFirstName = userName.split(" ")[0];
 
-  const activeBookings = bookings.filter(b => b.status === "Pending" || b.status === "Confirmed" || b.status === "On the way");
+  const activeBookings = bookings.filter(b =>
+    ["Pending", "Upcoming", "Accepted", "Confirmed", "On the Way", "On the way", "Started", "Cancellation Pending"].includes(b.status)
+  );
 
   // Map DB status to human-friendly label
-
   const statusLabel = (status) => {
-
     const map = {
-
-      "Pending":   { text: "Waiting for worker",       cls: "status-pending" },
-
-      "Accepted":  { text: "Confirmed — worker coming",  cls: "status-accepted" },
-
-      "Completed": { text: "Service done",              cls: "status-completed" },
-
-      "Cancelled": { text: "Cancelled",                  cls: "status-cancelled" },
-
-      "Rejected":  { text: "Worker declined",           cls: "status-rejected" },
-
+      "Pending":              { text: "Waiting for worker",         cls: "status-pending" },
+      "Upcoming":             { text: "Scheduled",                  cls: "status-pending" },
+      "Accepted":             { text: "Confirmed — worker coming",  cls: "status-accepted" },
+      "Confirmed":            { text: "Confirmed",                  cls: "status-accepted" },
+      "On the Way":           { text: "Worker on the way",          cls: "status-accepted" },
+      "On the way":           { text: "Worker on the way",          cls: "status-accepted" },
+      "Started":              { text: "In progress",                cls: "status-accepted" },
+      "Completed":            { text: "Service done",               cls: "status-completed" },
+      "Paid Out":             { text: "Completed & Paid",           cls: "status-completed" },
+      "Cancellation Pending": { text: "Cancellation Pending",       cls: "status-pending" },
+      "Refund Declined":      { text: "Refund Declined",            cls: "status-cancelled" },
+      "Escrow Declined":      { text: "Escrow Declined",            cls: "status-cancelled" },
+      "Cancelled":            { text: "Cancelled",                  cls: "status-cancelled" },
+      "Rejected":             { text: "Worker declined",            cls: "status-rejected" },
     };
-
     return map[status] || { text: status, cls: "status-pending" };
-
   };
 
   return (
@@ -626,7 +612,7 @@ function UserDashboard() {
 
       <Navbar />
 
-      <div className="dashboard-content" style={{ maxWidth: "1200px", margin: "0 auto", padding: "32px 20px" }}>
+      <div className="dashboard-content" style={{ maxWidth: "100%", width: "100%", margin: "0 auto", padding: "28px clamp(16px, 2.5vw, 36px)", boxSizing: "border-box" }}>
 
         {/* Greeting Banner */}
 
@@ -726,7 +712,7 @@ function UserDashboard() {
 
             <div style={{ display: "flex", alignItems: "center", gap: "14px" }}>
 
-              <div style={{ width: "48px", height: "48px", borderRadius: "var(--fs-xs, 12px)", background: "linear-gradient(135deg, #eab308 0%, #f97316 100%)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "20px", color: "white", flexShrink: 0, boxShadow: "0 4px 10px rgba(234, 179, 8, 0.25)" }}><FaTag /></div>
+              <div style={{ width: "48px", height: "48px", borderRadius: "12px", background: "linear-gradient(135deg, #eab308 0%, #f97316 100%)", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "20px", color: "white", flexShrink: 0, boxShadow: "0 4px 10px rgba(234, 179, 8, 0.25)" }}><FaTag /></div>
 
               <div style={{ flex: 1 }}>
 
@@ -764,7 +750,7 @@ function UserDashboard() {
 
                   width: "100%",
 
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
 
                   borderRadius: "10px",
 
@@ -776,9 +762,7 @@ function UserDashboard() {
 
                   fontSize: "14px",
 
-                  backgroundcolor: "var(--warning)",
-
-                  color: "var(--text-main)",
+                  backgroundColor: "var(--accent)", color: "#1c1917",
 
                   boxShadow: "0 4px 12px rgba(234, 179, 8, 0.2)",
 
@@ -829,7 +813,7 @@ function UserDashboard() {
 
           <div className="premium-card metric-card" ref={walletCardRef} style={{ padding: "22px", display: "flex", alignItems: "center", gap: "18px" }}>
 
-            <div style={{ width: "52px", height: "52px", borderRadius: "var(--fs-xs, 12px)", background: "linear-gradient(135deg, #6366f1, #4f46e5)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
+            <div style={{ width: "52px", height: "52px", borderRadius: "12px", background: "linear-gradient(135deg, #6366f1, #4f46e5)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
 
               <FaWallet />
 
@@ -849,7 +833,7 @@ function UserDashboard() {
 
           <div className="premium-card metric-card" ref={activeCardRef} style={{ padding: "22px", display: "flex", alignItems: "center", gap: "18px" }}>
 
-            <div style={{ width: "52px", height: "52px", borderRadius: "var(--fs-xs, 12px)", background: "linear-gradient(135deg, var(--success), #059669)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
+            <div style={{ width: "52px", height: "52px", borderRadius: "12px", background: "linear-gradient(135deg, var(--success), #059669)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
 
               <FaCalendarCheck />
 
@@ -869,7 +853,7 @@ function UserDashboard() {
 
           <div className="premium-card metric-card" ref={totalCardRef} style={{ padding: "22px", display: "flex", alignItems: "center", gap: "18px" }}>
 
-            <div style={{ width: "52px", height: "52px", borderRadius: "var(--fs-xs, 12px)", background: "linear-gradient(135deg, #f59e0b, #d97706)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
+            <div style={{ width: "52px", height: "52px", borderRadius: "12px", background: "linear-gradient(135deg, #f59e0b, #d97706)", display: "flex", justifyContent: "center", alignItems: "center", color: "white", fontSize: "22px", flexShrink: 0 }}>
 
               <FaRegClock />
 
@@ -897,7 +881,7 @@ function UserDashboard() {
 
         <div className="premium-card" style={{ 
 
-          padding: "var(--fs-xl, 24px)", 
+          padding: "24px", 
 
           marginBottom: "40px", 
 
@@ -979,7 +963,7 @@ function UserDashboard() {
                     <h4 style={{ margin: "0 0 6px 0", fontSize: "15px", color: "var(--text-main)" }}>{serviceName}</h4>
 
                     {/* Badge: solid bg ensures ≥4.5:1 contrast (WCAG 1.4.3 ✓) */}
-                    <span style={{ fontSize: "11px", fontWeight: "bold", color: "#1f4e5a", backgroundColor: "#d0edf1", padding: "4px 8px", borderRadius: "10px" }}>
+                    <span style={{ fontSize: "11px", fontWeight: "bold", color: "var(--primary)", backgroundColor: "var(--primary-light)", padding: "4px 8px", borderRadius: "10px" }}>
                       Match 98%
                     </span>
 
@@ -1003,7 +987,7 @@ function UserDashboard() {
 
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "30px" }}>
 
-          <div className="premium-card" style={{ padding: "var(--fs-xl, 24px)" }}>
+          <div className="premium-card" style={{ padding: "24px" }}>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "18px" }}>
 
@@ -1085,7 +1069,7 @@ function UserDashboard() {
 
           </div>
 
-          <div className="premium-card" style={{ padding: "var(--fs-xl, 24px)" }}>
+          <div className="premium-card" style={{ padding: "24px" }}>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
 
@@ -1123,9 +1107,9 @@ function UserDashboard() {
 
                   <div key={t._id || t.id} className="dashboard-list-row" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "16px", borderBottom: "1px solid var(--border)" }}>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
 
-                      <div style={{ width: "40px", height: "40px", borderRadius: "50%", backgroundColor: "var(--border)", display: "flex", justifyContent: "center", alignItems: "center", fontSize: "18px" }}>
+                      <div style={{ width: "40px", height: "40px", borderRadius: "50%", backgroundColor: "var(--bg-subtle)", display: "flex", justifyContent: "center", alignItems: "center", fontSize: "18px" }}>
 
                         <FaWallet style={{ color: "var(--primary)", fontSize: "16px" }} />
 
@@ -1151,7 +1135,7 @@ function UserDashboard() {
 
                     }}>
 
-                      {(t.status === "Refunded" || t.status === "Added" || t.method === "Cashback" || t.method === "Reward" || t.method === "Wallet Topup") ? "+" : "-"}₹{t.amount}
+                      {(t.status === "Refunded" || t.status === "Added" || t.method === "Cashback" || t.method === "Reward" || t.method === "Wallet Topup") ? "+" : "-"}₹{Number(t.amount || 0).toLocaleString("en-IN")}
 
                     </p>
 
@@ -1169,7 +1153,7 @@ function UserDashboard() {
 
           </div>
 
-          <div className="premium-card" style={{ padding: "var(--fs-xl, 24px)" }}>
+          <div className="premium-card" style={{ padding: "24px" }}>
 
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
 
@@ -1207,9 +1191,9 @@ function UserDashboard() {
 
                   <div key={p._id || p.id} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: "16px", borderBottom: "1px solid var(--border)" }}>
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
 
-                      <div style={{ width: "40px", height: "40px", borderRadius: "50%", backgroundColor: "var(--border)", display: "flex", justifyContent: "center", alignItems: "center", fontSize: "18px" }}>
+                      <div style={{ width: "40px", height: "40px", borderRadius: "50%", backgroundColor: "var(--bg-subtle)", display: "flex", justifyContent: "center", alignItems: "center", fontSize: "18px" }}>
 
                         ⭐
 
@@ -1363,7 +1347,7 @@ function UserDashboard() {
 
             backgroundColor: "var(--bg-card)",
 
-            borderRadius: "var(--fs-xl, 24px)",
+            borderRadius: "24px",
 
             padding: "32px",
 
@@ -1415,7 +1399,7 @@ function UserDashboard() {
 
                 <p style={{ margin: "0 0 24px 0", fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.5 }}>
 
-                  The active system will broadcast an emergency panic signal to local dispatch and coordinates tracking in:
+                  Sending your emergency SOS signal with live GPS coordinates in:
 
                 </p>
 
@@ -1487,7 +1471,7 @@ function UserDashboard() {
 
                   borderRadius: "50%",
 
-                  backgroundcolor: "var(--danger)",
+                  backgroundColor: "var(--danger)",
 
                   color: "white",
 
@@ -1533,13 +1517,13 @@ function UserDashboard() {
 
                       gap: "10px",
 
-                      backgroundcolor: "var(--danger)",
+                      backgroundColor: "var(--danger)",
 
                       color: "white",
 
                       padding: "14px",
 
-                      borderRadius: "var(--fs-xs, 12px)",
+                      borderRadius: "12px",
 
                       textDecoration: "none",
 
@@ -1569,13 +1553,11 @@ function UserDashboard() {
 
                       gap: "10px",
 
-                      backgroundColor: "var(--secondary)",
-
-                      color: "white",
+                      backgroundColor: "var(--primary)", color: "#ffffff",
 
                       padding: "14px",
 
-                      borderRadius: "var(--fs-xs, 12px)",
+                      borderRadius: "12px",
 
                       textDecoration: "none",
 

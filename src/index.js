@@ -35,6 +35,25 @@ window.fetch = function(resource, config) {
 
 const GOOGLE_CLIENT_ID = process.env.REACT_APP_GOOGLE_CLIENT_ID || "849555982996-giolb22mkrfbg8c4ut0ohbv1ps9giv2o.apps.googleusercontent.com";
 
+// Show sleek minimal scrollbars only while a container or the page is actively scrolling
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const scrollTimers = new WeakMap();
+  const markScrolling = (el) => {
+    if (!el || el.nodeType !== 1) return;
+    el.classList.add('is-scrolling');
+    const prev = scrollTimers.get(el);
+    if (prev) clearTimeout(prev);
+    scrollTimers.set(el, setTimeout(() => {
+      el.classList.remove('is-scrolling');
+      scrollTimers.delete(el);
+    }, 850));
+  };
+  window.addEventListener('scroll', (e) => {
+    const target = e.target === document ? document.documentElement : e.target;
+    markScrolling(target);
+  }, { capture: true, passive: true });
+}
+
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <GoogleOAuthProvider clientId={GOOGLE_CLIENT_ID}>

@@ -23,8 +23,8 @@ const workerSchema = new mongoose.Schema({
 workerSchema.pre("save", async function () {
   // Auto-initialize ratingSum for seeded or manually imported workers who have ratings/reviews but no ratingSum
   if (this.reviews > 0 && (!this.ratingSum || this.ratingSum === 0)) {
-    const baseline = this.rating || 2.7;
-    this.ratingSum = Math.round(baseline * this.reviews);
+    const baseline = typeof this.rating === "number" && Number.isFinite(this.rating) ? this.rating : 2.7;
+    this.ratingSum = Math.round(baseline * this.reviews * 100) / 100;
   }
 
   // Geocode if city/location changes or if coordinates are not populated

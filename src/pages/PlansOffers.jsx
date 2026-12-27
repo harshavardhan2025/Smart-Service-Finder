@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 
 import Navbar from "../components/Navbar";
 
-import { FaTag, FaLock, FaStar, FaUser, FaCheckCircle, FaCreditCard } from "react-icons/fa";
+import { FaLock, FaStar, FaUser, FaCheckCircle, FaCreditCard, FaCalendarAlt, FaFileContract, FaShieldAlt, FaBoxOpen, FaMoneyBillWave, FaTools, FaMapMarkerAlt, FaTimes, FaCopy, FaClock } from "react-icons/fa";
 
 import { deductFromWallet } from "../utils/wallet";
 
@@ -25,6 +25,7 @@ function PlansOffers() {
   const CACHE_VERSION = "v4";
 
   const [copiedCode, setCopiedCode] = useState(null);
+  const [activeFilter, setActiveFilter] = useState("all");
 
   // 🚀 Initialize from cache for instant display
 
@@ -343,251 +344,123 @@ function PlansOffers() {
 
 
 
-    // Parse base price
-
-    const priceInt = parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0;
-
-
+    // Parse base price safely (supports decimals & numeric prices)
+    const priceInt = (() => {
+      const cleaned = String(payingPlan.price ?? "").replace(/[₹,\s]/g, "");
+      const n = Number(cleaned);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    })();
 
     // 2. Minimum Purchase / Plan Price Check
-
-    if (offer.minPrice && priceInt < offer.minPrice) {
-
+    if (offer.minPrice && priceInt < Number(offer.minPrice)) {
       setCouponError(`This coupon requires a minimum purchase rate of ₹${offer.minPrice}.`);
-
       return;
-
     }
-
-
 
     // 3. Service Category Compatibility Check
-
-    if (offer.validServices && offer.validServices.trim() !== "") {
-
-      const validServicesList = offer.validServices.split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-
-      if (validServicesList.length > 0) {
-
-        const planTitleLower = payingPlan.title.toLowerCase();
-
-        const planFeaturesLower = payingPlan.features.map(f => f.toLowerCase()).join(" ");
-
+    if (offer.validServices && String(offer.validServices).trim() !== "") {
+      const validServicesList = String(offer.validServices).split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
+      if (validServicesList.length > 0 && !validServicesList.includes("all")) {
+        const planTitleLower = String(payingPlan.title || "").toLowerCase();
+        const planFeaturesArr = Array.isArray(payingPlan.features) ? payingPlan.features : [];
+        const planFeaturesLower = planFeaturesArr.map(f => String(f || "").toLowerCase()).join(" ");
         const isMatch = validServicesList.some(service => planTitleLower.includes(service) || planFeaturesLower.includes(service));
-
         if (!isMatch) {
-
           setCouponError(`This coupon is only valid for services: ${offer.validServices}.`);
-
           return;
-
         }
-
       }
-
     }
-
-
 
     // 4. Valid Plan Period Check
-
-    if (offer.validPeriods && offer.validPeriods.trim() !== "") {
-
-      const validPeriodsList = offer.validPeriods.split(",").map(p => p.trim().toLowerCase()).filter(Boolean);
-
-      if (validPeriodsList.length > 0 && payingPlan.period) {
-
-        if (!validPeriodsList.includes(payingPlan.period.toLowerCase())) {
-
+    if (offer.validPeriods && String(offer.validPeriods).trim() !== "") {
+      const validPeriodsList = String(offer.validPeriods).split(",").map(p => p.trim().toLowerCase()).filter(Boolean);
+      if (validPeriodsList.length > 0 && !validPeriodsList.includes("all") && payingPlan.period) {
+        if (!validPeriodsList.includes(String(payingPlan.period).toLowerCase())) {
           setCouponError(`This coupon is only valid for ${offer.validPeriods} plans.`);
-
           return;
-
         }
-
       }
-
     }
 
-
-
-    // Parse discount amount
-
+    // Parse discount amount accurately (supports decimals, ignores extra text numbers like "(min ₹500)")
     let discount = 0;
-
-    if (offer.discount.includes("₹")) {
-
-      discount = parseInt(offer.discount.replace(/[^\d]/g, ""), 10) || 0;
-
-    } else if (offer.discount.includes("%")) {
-
-      const percentage = parseInt(offer.discount.replace(/[^\d]/g, ""), 10) || 0;
-
+    const rawDisc = String(offer.discount ?? "").trim();
+    const pctMatch = rawDisc.match(/(\d+(?:\.\d+)?)\s*%/);
+    const rsMatch = rawDisc.match(/(?:₹|rs\.?|inr)\s*(\d+(?:,\d{3})*(?:\.\d+)?)/i) || rawDisc.match(/(\d+(?:,\d{3})*(?:\.\d+)?)/);
+    if (pctMatch) {
+      const percentage = Number(pctMatch[1]) || 0;
       discount = Math.round((priceInt * percentage) / 100);
-
+      if (offer.maxDiscount && Number(offer.maxDiscount) > 0) {
+        discount = Math.min(discount, Number(offer.maxDiscount));
+      }
+    } else if (rsMatch) {
+      discount = Math.round(Number(String(rsMatch[1]).replace(/,/g, "")) || 0);
     } else {
-
-      discount = 150; // default fallback flat ₹150
-
+      setCouponError("Invalid coupon discount format.");
+      return;
     }
 
-
-
+    discount = Math.min(discount, priceInt);
     setDiscountAmount(discount);
-
     setCouponSuccess(`Success! ${offer.discount} applied.`);
-
   };
 
-
-
   const handlePayment = async (e) => {
-
     e.preventDefault();
+    if (paymentProcessing) return;
 
     if (payingPlan.terms && !agreedToTerms) {
-
       alert("Please check the box to agree to the Terms & Conditions before subscribing.");
-
       return;
-
     }
-
-    if (paymentMethod === "UPI" && !upiId) {
-
-      alert("Please enter a valid UPI ID!");
-
+    if (paymentMethod !== "Wallet") {
+      alert("Direct online UPI/Card payment verification is not enabled yet. Please pay securely using your Workzy Wallet balance.");
       return;
-
     }
 
-    if (paymentMethod === "Card" && (!cardNumber || !cardExpiry || !cardCvv)) {
-
-      alert("Please fill in card details!");
-
+    const token = sessionStorage.getItem("authToken") || sessionStorage.getItem("token");
+    if (!sessionStorage.getItem("userId") || !token) {
+      alert("Please log in to subscribe to a plan.");
+      navigate("/login");
       return;
-
     }
-
-
-
-    const finalPaidAmount = Math.max(0, (parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0) - discountAmount);
-
-
-
-    if (paymentMethod === "Wallet") {
-
-      const walletRes = await deductFromWallet(finalPaidAmount, `Plan Subscription: ${payingPlan.title}`, "Wallet");
-
-      if (!walletRes.success) {
-
-        alert(`⚠️ ${walletRes.error}`);
-
-        return;
-
-      }
-
-      setWalletBal(walletRes.balance);
-
-    }
-
-
 
     setPaymentProcessing(true);
+    try {
+      const res = await fetch(`${BASE_URL}/api/users/subscribe`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          planId: payingPlan._id || "",
+          planTitle: payingPlan.title,
+          paymentMethod: "Wallet",
+          couponCode: String(appliedCoupon || "").trim().toUpperCase(),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        alert(`Subscription Failed: ${data.error || "Unable to complete payment."}`);
+        return;
+      }
 
-    setTimeout(async () => {
+      if (typeof data.walletBalance === "number" && Number.isFinite(data.walletBalance)) {
+        setWalletBal(data.walletBalance);
+        localStorage.setItem("userWalletBalance", String(data.walletBalance));
+        window.dispatchEvent(new CustomEvent("walletUpdated", { detail: { balance: data.walletBalance } }));
+      }
+      const serverSubs = Array.isArray(data.user?.subscriptions) ? data.user.subscriptions : [];
+      localStorage.setItem("userSubscriptions", JSON.stringify(serverSubs));
+      const activeTitles = serverSubs
+        .filter((s) => s && String(s.status || "").toLowerCase() === "active")
+        .map((s) => s.planTitle);
+      setUserPlans(Array.from(new Set(activeTitles)));
 
-      try {
-
-         if (paymentMethod === "Wallet") {
-
-            const newBal = Math.max(0, walletBal - finalPaidAmount);
-
-            setWalletBal(newBal);
-
-            localStorage.setItem("userWalletBalance", newBal);
-
-         }
-
-
-
-         // Execute Hard Physical Cloud Record instantly seamlessly flawlessly!
-
-         await fetch(`${BASE_URL}/api/transactions`, {
-
-            method: "POST",
-
-            headers: { "Content-Type": "application/json" },
-
-            body: JSON.stringify({
-
-               customer: sessionStorage.getItem("userName") || "Verified Subscriber",
-
-               worker: "System Admin",
-
-               service: `Plan Subscription: ${payingPlan.title}`,
-
-               amount: finalPaidAmount,
-
-               method: paymentMethod,
-
-               status: "Paid"
-
-            })
-
-         });
-
-
-
-         // Record Subscription Validity in Database
-
-         if (sessionStorage.getItem("userId")) {
-
-             await fetch(`${BASE_URL}/api/users/subscribe`, {
-
-                 method: "POST",
-
-                 headers: {
-
-                     "Content-Type": "application/json",
-
-                     Authorization: `Bearer ${sessionStorage.getItem("authToken") || sessionStorage.getItem("token")}`
-
-                 },
-
-                 body: JSON.stringify({
-
-                     planTitle: payingPlan.title,
-
-                     period: payingPlan.period || "year",
-
-                     paymentMethod: paymentMethod,
-
-                     amount: finalPaidAmount
-
-                 })
-
-             });
-
-         }
-
-      } catch(err) { console.error("Plan sub write error"); }
-
-
-
-      setPaymentProcessing(false);
-
-
-
-      const updatedPlans = Array.from(new Set([...userPlans, payingPlan.title]));
-
-      setUserPlans(updatedPlans);
-
-      localStorage.setItem("userSubscriptions", JSON.stringify(updatedPlans));
-
-
-
-      alert(`🎉 Payment of ₹${finalPaidAmount} Successful!\n\nYou have subscribed to "${payingPlan.title}" successfully. All premium benefits are now active on your account!`);
+      const paidAmt = data.subscription?.amount ?? 0;
+      alert(`Payment of ₹${paidAmt} Successful!\n\nYou have subscribed to "${payingPlan.title}" successfully. All premium benefits are now active on your account!`);
 
       setPayingPlan(null);
 
@@ -608,9 +481,12 @@ function PlansOffers() {
       setDiscountAmount(0);
 
       setAgreedToTerms(false);
-
-    }, 1500);
-
+    } catch (err) {
+      console.error("Subscription error:", err);
+      alert("Network error processing subscription. Please try again.");
+    } finally {
+      setPaymentProcessing(false);
+    }
   };
 
 
@@ -677,365 +553,517 @@ function PlansOffers() {
     </div>
   );
 
-  const renderPlansContent = () => {
-    if (loading && plans.length === 0) {
-      return [1, 2, 3].map(i => <SkeletonPlanCard key={i} />);
+  const formatPlanPrice = (raw) => {
+    const cleaned = String(raw ?? "").replace(/[^\d.]/g, "");
+    const num = Number(cleaned);
+    if (!Number.isFinite(num) || num <= 0) return String(raw || "0").replace(/₹/g, "");
+    return Number.isInteger(num)
+      ? num.toLocaleString("en-IN")
+      : num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  const formatShortDate = (raw) => {
+    if (!raw) return "";
+    const d = new Date(raw);
+    if (Number.isNaN(d.getTime())) return String(raw);
+    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  };
+
+  const formatDiscountLabel = (raw) => {
+    const s = String(raw || "").trim();
+    if (!s) return "Special Offer";
+    if (/^\d+(\.\d+)?%$/.test(s)) return `${s} OFF`;
+    return s;
+  };
+
+  const parsePlanFeatures = (raw) => {
+    const items = (Array.isArray(raw) ? raw : typeof raw === "string" ? [raw] : [])
+      .flatMap((entry) => String(entry || "").split(/[,•|\n]+/))
+      .map((s) => s.trim())
+      .filter(Boolean);
+    // If the DB stored one long run-on sentence with no delimiters, render it cleanly as description text
+    if (items.length === 1 && items[0].length > 48) {
+      return { bullets: [], summary: items[0] };
     }
-    if (plans.length === 0) {
-      return (
-        <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px 20px", color: "var(--text-muted)", fontSize: "15px" }}>
-          No active subscription plans available at the moment.
-        </div>
-      );
-    }
-    return plans.map((plan, i) => {
-      const bgTone = plan.popular 
-        ? "linear-gradient(135deg, rgba(234, 179, 8, 0.1) 0%, rgba(234, 179, 8, 0.03) 100%)" 
-        : i % 2 === 0 
-          ? "linear-gradient(135deg, rgba(49, 82, 91, 0.07) 0%, rgba(49, 82, 91, 0.02) 100%)" 
-          : "linear-gradient(135deg, rgba(14, 165, 233, 0.07) 0%, rgba(14, 165, 233, 0.02) 100%)";
+    return { bullets: items, summary: "" };
+  };
 
-      const borderCol = plan.popular 
-        ? "2.5px solid #eab308" 
-        : i % 2 === 0 
-          ? "1.5px solid rgba(49, 82, 91, 0.25)" 
-          : "1.5px solid rgba(14, 165, 233, 0.25)";
+  const renderPlanCard = (plan, i) => {
+    const isPopular = Boolean(plan.popular);
+    const { bullets, summary } = parsePlanFeatures(plan.features);
+    const assignedWorker = plan.workerId
+      ? workers.find(w => String(w._id || w.id) === String(plan.workerId))
+      : null;
+    const isSubscribed = userPlans.includes(plan.title);
 
-      const planShadow = plan.popular
-        ? "0 20px 40px -10px rgba(234, 179, 8, 0.2), var(--shadow-3d)"
-        : "var(--shadow-3d)";
-
-      const featuresArr = Array.isArray(plan.features) 
-        ? plan.features 
-        : (typeof plan.features === "string" ? plan.features.split(",").map(f => f.trim()).filter(Boolean) : []);
-
-      return (
-        <div 
-          key={plan._id || plan.id || i}
-          className="premium-card"
-          style={{
-            background: bgTone,
-            borderRadius: 16,
-            padding: 32,
-            border: borderCol,
-            position: "relative",
-            display: "flex",
-            flexDirection: "column",
-            justifyContent: "space-between",
-            transition: "all 0.25s cubic-bezier(0.4, 0, 0.2, 1)",
-            transform: plan.popular ? "scale(1.03)" : "none",
-            boxShadow: planShadow,
-            zIndex: plan.popular ? 2 : 1
-          }}
-        >
-          {plan.popular && (
-            <span style={{ position: "absolute", top: -14, left: "50%", transform: "translateX(-50%)", backgroundColor: "var(--warning)", color: "var(--text-main)", padding: "6px 16px", borderRadius: 20, fontSize: 11, fontWeight: 800, boxShadow: "0 4px 12px rgba(234, 179, 8, 0.4)", display: "inline-flex", alignItems: "center", gap: "4px" }}>
-              MOST POPULAR <FaStar size={10} />
+    return (
+      <div
+        key={plan._id || plan.id || i}
+        style={{
+          background: "var(--bg-card)",
+          borderRadius: "20px",
+          padding: "28px",
+          border: isPopular ? "1.5px solid var(--accent)" : "1px solid var(--border-color)",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          gap: "22px",
+          boxShadow: "0 4px 24px -8px rgba(15, 23, 42, 0.08)",
+          boxSizing: "border-box",
+          width: "100%",
+        }}
+      >
+        <div>
+          {/* Badge + Title */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "12px" }}>
+            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--primary)", letterSpacing: "0.02em" }}>
+              Plan
             </span>
-          )}
-
-          <div>
-            <h3 style={{ margin: "0 0 12px 0", fontSize: 20, fontWeight: 700, color: plan.popular ? "#eab308" : "var(--text-main)" }}>{plan.title}</h3>
-
-            <div style={{ display: "flex", flexDirection: "column", marginBottom: 24 }}>
-              <div style={{ display: "flex", alignItems: "baseline" }}>
-                <span style={{ fontSize: 36, fontWeight: 800, color: "var(--text-main)" }}>₹{(plan.price || "").toString().replace("₹", "")}</span>
-                <span style={{ color: "var(--text-muted)", marginLeft: 4 }}>/{plan.period || "month"}</span>
-              </div>
-
-              {(plan.title?.toLowerCase().includes("annual") || plan.title?.toLowerCase().includes("yearly")) && (
-                <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--success)", fontWeight: 600, marginTop: "2px" }}>
-                  Billed Annually (Commitment Plan)
-                </span>
-              )}
-            </div>
-
-            <ul style={{ paddingLeft: 20, margin: "0 0 32px 0", color: "var(--text-main)", fontSize: 14, lineHeight: "1.8" }}>
-              {featuresArr.map((f, idx) => <li key={idx} style={{ marginBottom: 8 }}>{f}</li>)}
-
-              {plan.startDate && plan.endDate && (
-                <li style={{ marginBottom: 8, listStyleType: "none", marginLeft: "-20px", fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", display: "flex", alignItems: "center", gap: "6px" }}>
-                  📅 Validity: {plan.startDate} to {plan.endDate}
-                </li>
-              )}
-
-              {plan.terms && (
-                <li style={{ marginBottom: 8, listStyleType: "none", marginLeft: "-20px", fontSize: "var(--fs-xs, 12px)", borderTop: "1px dashed var(--border-color)", paddingTop: "8px", marginTop: "var(--fs-xs, 12px)" }}>
-                  <span 
-                    onClick={() => setSelectedTermsItem({ ...plan, type: 'plan' })}
-                    style={{ color: "var(--primary)", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "underline" }}
-                  >
-                    📌 Terms & Conditions
-                  </span>
-                </li>
-              )}
-            </ul>
-
-            {plan.workerId && (
-              <div style={{ marginBottom: 20, padding: "10px 14px", backgroundColor: "var(--border)", borderRadius: "8px", border: "1px solid var(--border)", display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)" }}>
-                <FaUser size={18} style={{ color: "var(--primary)" }} />
-                <div>
-                  <p style={{ margin: 0, fontSize: "11px", color: "var(--text-muted)", fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.5px" }}>Primary Assigned Expert</p>
-                  <p style={{ margin: 0, fontSize: "13px", fontWeight: "bold", color: "#34d399" }}>
-                    {workers.find(w => String(w._id || w.id) === String(plan.workerId))?.name || "Expert Professional"}
-                  </p>
-                </div>
-              </div>
+            {isPopular && (
+              <span style={{
+                background: "var(--accent-soft)",
+                color: "var(--accent-text)",
+                padding: "3px 10px",
+                borderRadius: "999px",
+                fontSize: "11px",
+                fontWeight: 700,
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "4px",
+              }}>
+                <FaStar size={9} /> Popular
+              </span>
             )}
           </div>
 
-          {userPlans.includes(plan.title) ? (
-            <div style={{ display: "flex", justifyContent: "center", alignItems: "center" }}>
-              <div style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--success)", fontWeight: 700, fontSize: 14 }}>
-                <FaCheckCircle size={18} /> Active Subscription
+          <h3 style={{ margin: "0 0 12px 0", fontSize: "20px", fontWeight: 700, color: "var(--text-main)", letterSpacing: "-0.02em" }}>
+            {plan.title}
+          </h3>
+
+          {/* Price */}
+          <div style={{ display: "flex", alignItems: "baseline", gap: "5px", marginBottom: "18px" }}>
+            <span style={{ fontSize: "36px", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.03em", lineHeight: 1 }}>
+              ₹{formatPlanPrice(plan.price)}
+            </span>
+            <span style={{ fontSize: "14px", color: "var(--text-muted)", fontWeight: 500 }}>
+              / {plan.period || "month"}
+            </span>
+          </div>
+
+          <div style={{ height: "1px", background: "var(--border-color)", marginBottom: "18px" }} />
+
+          {/* Clean Summary or Bullet List */}
+          {summary && (
+            <div style={{ marginBottom: "16px" }}>
+              <div style={{ fontSize: "11.5px", fontWeight: 600, color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.06em", marginBottom: "6px" }}>
+                Includes
               </div>
+              <p style={{ margin: 0, fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.6 }}>
+                {summary}
+              </p>
             </div>
-          ) : isLoggedIn && sessionStorage.getItem("userRole") === "user" ? (
-            <button 
-              onClick={() => {
+          )}
+
+          {bullets.length > 0 && (
+            <ul style={{ listStyle: "none", padding: 0, margin: "0 0 16px 0", display: "flex", flexDirection: "column", gap: "10px" }}>
+              {bullets.map((f, idx) => (
+                <li key={idx} style={{ display: "flex", alignItems: "flex-start", gap: "9px", fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.45 }}>
+                  <FaCheckCircle size={13} style={{ color: "var(--success)", flexShrink: 0, marginTop: "3px" }} />
+                  <span>{f}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {/* Subtle Metadata */}
+          <div style={{ display: "flex", flexDirection: "column", gap: "8px", fontSize: "13px", color: "var(--text-muted)" }}>
+            {assignedWorker && (
+              <div style={{ display: "inline-flex", alignItems: "center", gap: "7px", color: "var(--text-secondary)", fontWeight: 500 }}>
+                <FaUser size={11} style={{ color: "var(--primary)", flexShrink: 0 }} />
+                <span>{assignedWorker.name}</span>
+              </div>
+            )}
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px" }}>
+              {plan.startDate && plan.endDate && (
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "12.5px" }}>
+                  <FaCalendarAlt size={11} />
+                  {formatShortDate(plan.startDate)} – {formatShortDate(plan.endDate)}
+                </span>
+              )}
+              {plan.terms && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedTermsItem({ ...plan, type: "plan" })}
+                  style={{
+                    background: "none",
+                    border: "none",
+                    padding: 0,
+                    color: "var(--primary)",
+                    fontSize: "12.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    boxShadow: "none",
+                  }}
+                >
+                  View terms
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Action */}
+        {isSubscribed ? (
+          <div style={{
+            width: "100%",
+            height: "44px",
+            borderRadius: "12px",
+            background: "var(--success-light)",
+            color: "var(--text-success)",
+            display: "flex",
+            justifyContent: "center",
+            alignItems: "center",
+            gap: "6px",
+            fontWeight: 700,
+            fontSize: "14px",
+          }}>
+            <FaCheckCircle size={14} /> Subscribed
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              if (isLoggedIn && sessionStorage.getItem("userRole") === "user") {
                 setPayingPlan(plan);
                 setAppliedCoupon("");
                 setCouponSuccess("");
                 setCouponError("");
                 setDiscountAmount(0);
                 setAgreedToTerms(false);
-              }}
-              style={{
-                width: "100%", padding: "14px", border: "none", borderRadius: 10, fontSize: 14, fontWeight: 800, cursor: "pointer",
-                background: getButtonTheme(plan.color, false).bg,
-                backgroundColor: getButtonTheme(plan.color, false).bg,
-                color: getButtonTheme(plan.color, false).color,
-                transition: "all 0.25s cubic-bezier(0.4, 0, 0.2, 1)",
-                boxShadow: getButtonTheme(plan.color, false).boxShadow,
-                position: "relative"
-              }}
-            >
-              {plan.btnText || "Subscribe Now"}
-            </button>
-          ) : (
-            <button 
-              onClick={() => {
-                if (isLoggedIn) {
-                  alert("🔑 Customer Account Required!\n\nLogging you out now. Please log in with a customer account to subscribe to premium plans.");
-                  sessionStorage.clear();
-                }
-                navigate("/login");
-              }}
-              className="btn-secondary"
-              style={{
-                width: "100%", padding: "14px", borderRadius: 10, fontSize: 14, fontWeight: 800, cursor: "pointer",
-                display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", border: "1px solid var(--border)"
-              }}
-            >
-              <FaLock size={12} /> Unlock Plan & Subscribe
-            </button>
-          )}
-        </div>
-      );
-    });
+                return;
+              }
+              if (isLoggedIn) {
+                alert("Customer Account Required!\n\nLogging you out now. Please log in with a customer account to subscribe to premium plans.");
+                sessionStorage.clear();
+              }
+              navigate("/login");
+            }}
+            style={{
+              width: "100%",
+              height: "44px",
+              borderRadius: "12px",
+              border: "none",
+              background: isPopular ? "var(--accent)" : "var(--primary)",
+              color: isPopular ? "#1c1917" : "#ffffff",
+              fontSize: "14px",
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "7px",
+              boxShadow: "none",
+            }}
+          >
+            {isLoggedIn && sessionStorage.getItem("userRole") === "user"
+              ? (plan.btnText || "Subscribe Now")
+              : (<><FaLock size={11} /> Sign in to Subscribe</>)}
+          </button>
+        )}
+      </div>
+    );
   };
 
-  const renderOffersContent = () => {
-    if (loading && offers.length === 0) {
-      return [1, 2, 3, 4].map(i => <SkeletonOfferCard key={i} />);
-    }
-    if (offers.length === 0) {
-      return (
-        <div style={{ gridColumn: "1 / -1", textAlign: "center", padding: "40px 20px", color: "var(--text-muted)", fontSize: "15px" }}>
-          No active promo coupons available at the moment.
-        </div>
-      );
-    }
-    return offers.map((offer, i) => {
-      const couponBg = "var(--bg-card)";
-      const couponBorder = "1.5px dashed rgba(52, 211, 153, 0.6)";
+  const renderOfferCard = (offer, i) => {
+    const isCopied = copiedCode === offer.code;
+    const expiryLabel = offer.endDate || offer.expiry;
 
-      return (
-        <div 
-          key={offer._id || offer.id || i}
-          className="premium-card coupon-card"
-          style={{
-            background: couponBg,
-            borderRadius: 14,
-            padding: 24,
-            border: couponBorder,
-            borderLeft: "8px solid #34d399",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            boxShadow: "0 4px 14px rgba(0,0,0,0.04)"
-          }}
-        >
-          <div>
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <span style={{ fontSize: 20, fontWeight: 800, color: "#34d399" }}>{offer.discount}</span>
-              {offer.code && (
-                <span style={{ backgroundColor: "rgba(52, 211, 153, 0.15)", color: "#34d399", padding: "2px 8px", borderRadius: "6px", fontSize: "var(--fs-xs, 12px)", fontWeight: 700, fontFamily: "monospace" }}>
-                  {offer.code}
-                </span>
-              )}
+    return (
+      <div
+        key={offer._id || offer.id || i}
+        style={{
+          background: "var(--bg-card)",
+          borderRadius: "20px",
+          padding: "28px",
+          border: "1px solid var(--border-color)",
+          display: "flex",
+          flexDirection: "column",
+          justifyContent: "space-between",
+          gap: "22px",
+          boxShadow: "0 4px 24px -8px rgba(15, 23, 42, 0.08)",
+          boxSizing: "border-box",
+          width: "100%",
+        }}
+      >
+        <div>
+          {/* Badge */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "12px" }}>
+            <span style={{ fontSize: "12px", fontWeight: 600, color: "var(--text-success)", letterSpacing: "0.02em" }}>
+              Promo Offer
+            </span>
+            <span style={{
+              background: "var(--success-light)",
+              color: "var(--text-success)",
+              padding: "3px 10px",
+              borderRadius: "999px",
+              fontSize: "11px",
+              fontWeight: 700,
+            }}>
+              Limited Time
+            </span>
+          </div>
+
+          {/* Discount Value */}
+          <div style={{ fontSize: "34px", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.03em", lineHeight: 1.05, marginBottom: "10px" }}>
+            {formatDiscountLabel(offer.discount)}
+          </div>
+
+          {offer.desc && (
+            <p style={{ margin: "0 0 18px 0", fontSize: "14px", color: "var(--text-secondary)", lineHeight: 1.5 }}>
+              {offer.desc}
+            </p>
+          )}
+
+          {/* Clean Promo Code Box */}
+          {offer.code && (
+            <div style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              gap: "12px",
+              padding: "12px 14px",
+              borderRadius: "12px",
+              background: "var(--bg-subtle)",
+              border: "1px dashed var(--border-strong)",
+              marginBottom: "16px",
+            }}>
+              <span style={{
+                fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                fontSize: "15px",
+                fontWeight: 800,
+                letterSpacing: "0.08em",
+                color: "var(--text-main)",
+              }}>
+                {offer.code}
+              </span>
+              <span style={{ fontSize: "11.5px", color: "var(--text-muted)", fontWeight: 500 }}>
+                Checkout code
+              </span>
             </div>
-            <h4 style={{ margin: "12px 0 4px 0", color: "var(--text-main)", fontSize: 16, fontWeight: 600 }}>{offer.desc}</h4>
-            <p style={{ margin: 0, fontSize: 12, color: "var(--text-muted)" }}>{offer.expiry || offer.endDate}</p>
-            {offer.startDate && offer.endDate && (
-              <p style={{ margin: "6px 0 0 0", fontSize: 12, color: "var(--text-muted)", display: "flex", alignItems: "center", gap: "6px" }}>
-                📅 Validity: {offer.startDate} to {offer.endDate}
-              </p>
+          )}
+
+          {/* Validity & Terms */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "8px", fontSize: "12.5px", color: "var(--text-muted)" }}>
+            {expiryLabel && (
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+                <FaCalendarAlt size={11} /> Valid until {formatShortDate(expiryLabel)}
+              </span>
             )}
             {offer.terms && (
-              <p style={{ margin: "10px 0 0 0", fontSize: 12, borderTop: "1px dashed rgba(52, 211, 153, 0.2)", paddingTop: "6px" }}>
-                <span 
-                  onClick={() => setSelectedTermsItem({ ...offer, type: 'offer' })}
-                  style={{ color: "#34d399", fontWeight: 700, cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "4px", textDecoration: "underline" }}
-                >
-                  📌 Terms & Conditions
-                </span>
-              </p>
+              <button
+                type="button"
+                onClick={() => setSelectedTermsItem({ ...offer, type: "offer" })}
+                style={{
+                  background: "none",
+                  border: "none",
+                  padding: 0,
+                  color: "var(--primary)",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                  boxShadow: "none",
+                }}
+              >
+                View terms
+              </button>
             )}
           </div>
-          {isLoggedIn ? (
-            <button 
-              onClick={() => handleCopy(offer.code)}
-              className="btn-secondary"
-              style={{
-                padding: "10px 16px", 
-                backgroundColor: copiedCode === offer.code ? "rgba(52, 211, 153, 0.2)" : "var(--bg-card)",
-                color: copiedCode === offer.code ? "#34d399" : "var(--text-main)", cursor: "pointer", fontWeight: 700, fontSize: 13, minWidth: 90,
-                transition: "all 0.2s"
-              }}
-            >
-              {copiedCode === offer.code ? "Copied! ✅" : offer.code}
-            </button>
-          ) : (
-            <button 
-              onClick={() => navigate("/login")}
-              className="btn-secondary"
-              style={{
-                padding: "10px 16px", cursor: "pointer",
-                fontWeight: 700, fontSize: 12, minWidth: 110,
-                display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px"
-              }}
-            >
-              <FaLock size={10} /> Login to Copy
-            </button>
-          )}
         </div>
-      );
-    });
+
+        {/* Action */}
+        {isLoggedIn ? (
+          <button
+            type="button"
+            onClick={() => handleCopy(offer.code)}
+            style={{
+              width: "100%",
+              height: "44px",
+              borderRadius: "12px",
+              border: isCopied ? "1px solid var(--success-border)" : "1px solid var(--border-strong)",
+              background: isCopied ? "var(--success-light)" : "var(--bg-subtle)",
+              color: isCopied ? "var(--text-success)" : "var(--text-main)",
+              fontSize: "14px",
+              fontWeight: 700,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "7px",
+              boxShadow: "none",
+            }}
+          >
+            {isCopied ? <FaCheckCircle size={13} /> : <FaCopy size={12} />}
+            {isCopied ? "Code Copied" : "Copy Promo Code"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => navigate("/login")}
+            style={{
+              width: "100%",
+              height: "44px",
+              borderRadius: "12px",
+              border: "1px solid var(--border-strong)",
+              background: "var(--bg-subtle)",
+              color: "var(--text-main)",
+              fontSize: "14px",
+              fontWeight: 600,
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "7px",
+              boxShadow: "none",
+            }}
+          >
+            <FaLock size={11} /> Sign in to Copy Code
+          </button>
+        )}
+      </div>
+    );
   };
 
+  const showPlans = activeFilter === "all" || activeFilter === "plans";
+  const showOffers = activeFilter === "all" || activeFilter === "offers";
+  const isEmpty = (showPlans ? plans.length : 0) + (showOffers ? offers.length : 0) === 0;
+
   return (
-
-    <div style={{ minHeight: "100vh", fontFamily: "'Inter', sans-serif" }}>
-
+    <div style={{ minHeight: "100vh", background: "var(--bg-main)", fontFamily: "var(--font-sans)" }}>
       <Navbar />
 
-      <div className="dashboard-content" style={{ maxWidth: 1100, margin: "0 auto", padding: "40px 20px" }}>
-
-        
-
-        {/* Page Header */}
-
-        <div style={{ textAlign: "center", marginBottom: 48 }}>
-
-          <h1 style={{ color: "#1e3a8a", fontWeight: 800, fontSize: "36px", margin: "0 0 10px 0", letterSpacing: "-0.5px", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px" }}>
-
-            <FaTag style={{ color: "#dfb453" }} /> Plans & Seasonal Offers
-
+      <div
+        className="dashboard-content"
+        style={{
+          width: "100%",
+          maxWidth: "960px",
+          margin: "0 auto",
+          padding: "44px clamp(16px, 3vw, 28px) 64px",
+          boxSizing: "border-box",
+        }}
+      >
+        {/* Minimal Modern Header */}
+        <header style={{ textAlign: "center", marginBottom: "32px" }}>
+          <h1 style={{ margin: "0 0 8px 0", fontSize: "clamp(26px, 3.2vw, 34px)", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.03em" }}>
+            Plans & Offers
           </h1>
-
-          <p style={{ color: "rgba(49, 82, 91, 0.85)", fontSize: "16px", maxWidth: "600px", margin: "0 auto", fontWeight: 500 }}>
-
-            Save big on your home utilities with customized annual service packages and active promotional discount coupons.
-
+          <p style={{ margin: "0 auto", maxWidth: "460px", fontSize: "15px", color: "var(--text-muted)", lineHeight: 1.5 }}>
+            Simple service plans and active promo codes for your bookings.
           </p>
 
-        </div>
+          {/* Clean Segmented Filter Tabs */}
+          <div
+            role="tablist"
+            aria-label="Filter plans and offers"
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              gap: "4px",
+              marginTop: "22px",
+              padding: "4px",
+              borderRadius: "12px",
+              background: "var(--bg-subtle)",
+              border: "1px solid var(--border-color)",
+            }}
+          >
+            {[
+              { id: "all", label: "All" },
+              { id: "plans", label: `Plans (${plans.length})` },
+              { id: "offers", label: `Offers (${offers.length})` },
+            ].map((tab) => {
+              const active = activeFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setActiveFilter(tab.id)}
+                  style={{
+                    padding: "8px 18px",
+                    borderRadius: "9px",
+                    border: "none",
+                    background: active ? "var(--bg-card)" : "transparent",
+                    color: active ? "var(--text-main)" : "var(--text-muted)",
+                    fontSize: "13.5px",
+                    fontWeight: active ? 700 : 500,
+                    cursor: "pointer",
+                    boxShadow: active ? "0 1px 4px rgba(15, 23, 42, 0.08)" : "none",
+                    transition: "all 0.15s ease",
+                  }}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </div>
+        </header>
 
+        {/* Cards Grid */}
+        {loading && plans.length === 0 && offers.length === 0 ? (
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "20px" }}>
+            <SkeletonPlanCard />
+            <SkeletonPlanCard />
+          </div>
+        ) : isEmpty ? (
+          <div style={{
+            textAlign: "center",
+            padding: "56px 24px",
+            background: "var(--bg-card)",
+            border: "1px dashed var(--border-strong)",
+            borderRadius: "20px",
+            color: "var(--text-muted)",
+            fontSize: "14.5px",
+          }}>
+            No active {activeFilter === "plans" ? "plans" : activeFilter === "offers" ? "offers" : "plans or offers"} available right now.
+          </div>
+        ) : (
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+            gap: "20px",
+            alignItems: "stretch",
+            maxWidth: (showPlans ? plans.length : 0) + (showOffers ? offers.length : 0) === 1 ? "440px" : "100%",
+            margin: "0 auto",
+          }}>
+            {showPlans && plans.map((plan, i) => renderPlanCard(plan, i))}
+            {showOffers && offers.map((offer, i) => renderOfferCard(offer, i))}
+          </div>
+        )}
 
-
-
-        {/* Pricing Segment */}
-
-        <h2 style={{ fontSize: "var(--fs-xl, 24px)", fontWeight: 800, color: "#2563eb", marginBottom: 32, textAlign: "center" }}>
-
-          Choose Your Service Plan
-
-        </h2>
-
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 30, marginBottom: 56, alignItems: "stretch" }}>
-
-          {renderPlansContent()}
-
-        </div>
-
-
-
-        {/* 🛡️ Trust Signals Section */}
-
+        {/* Quiet Single-Row Trust Line */}
         <div style={{
-
-          display: "grid",
-
-          gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
-
-          gap: 24,
-
-          margin: "40px auto 64px auto",
-
-          maxWidth: 700,
-
-          padding: "28px",
-
-          background: "var(--bg-card)",
-
-          borderRadius: "20px",
-
-          border: "1.5px solid var(--border-color)",
-
-          backdropFilter: "blur(12px)",
-
-          textAlign: "center"
-
+          display: "flex",
+          flexWrap: "wrap",
+          justifyContent: "center",
+          alignItems: "center",
+          gap: "12px 28px",
+          marginTop: "40px",
+          paddingTop: "24px",
+          borderTop: "1px solid var(--border-color)",
+          fontSize: "13px",
+          color: "var(--text-muted)",
+          fontWeight: 500,
         }}>
-
-          <div>
-
-            <div style={{ color: "var(--warning)", fontSize: "20px", marginBottom: "8px" }}>⭐ ⭐ ⭐ ⭐ ⭐</div>
-
-            <h4 style={{ margin: "0 0 4px 0", fontSize: "15px", fontWeight: 700, color: "var(--text-main)" }}>4.9/5 Average Rating</h4>
-
-            <p style={{ margin: 0, fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", lineHeight: 1.5 }}>From over 10,000+ satisfied homeowners</p>
-
-          </div>
-
-          <div style={{ borderLeft: "1px solid var(--border-color)" }}>
-
-            <div style={{ fontSize: "var(--fs-xl, 24px)", marginBottom: "6px" }}>🛡️</div>
-
-            <h4 style={{ margin: "0 0 4px 0", fontSize: "15px", fontWeight: 700, color: "var(--text-main)" }}>100% Satisfaction Guarantee</h4>
-
-            <p style={{ margin: 0, fontSize: "var(--fs-xs, 12px)", color: "var(--text-muted)", lineHeight: 1.5 }}>Not satisfied? We will re-service for free</p>
-
-          </div>
-
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <FaStar size={13} style={{ color: "var(--accent)" }} /> 4.9/5 Rating · 10,000+ customers
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <FaShieldAlt size={13} style={{ color: "var(--primary)" }} /> Satisfaction guarantee
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}>
+            <FaClock size={13} style={{ color: "var(--primary)" }} /> Flexible cancellation
+          </span>
         </div>
-
-
-
-        {/* Promotional Offers Section */}
-
-        <h2 style={{ fontSize: "var(--fs-xl, 24px)", fontWeight: 800, color: "#2563eb", marginBottom: 32, textAlign: "center" }}>
-
-          Active Offers
-
-        </h2>
-
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 20 }}>
-          {renderOffersContent()}
-        </div>
-
-
 
         {/* 💳 PREMIUM PAYMENT GATEWAY MODAL */}
 
@@ -1061,7 +1089,7 @@ function PlansOffers() {
 
                 backgroundColor: "var(--bg-card)", border: "1px solid var(--border)", 
 
-                borderRadius: "var(--fs-xl, 24px)", padding: "32px", width: "100%", maxWidth: "440px", 
+                borderRadius: "24px", padding: "32px", width: "100%", maxWidth: "440px", 
 
                 maxHeight: "85vh", overflowY: "auto", boxSizing: "border-box",
 
@@ -1090,16 +1118,14 @@ function PlansOffers() {
                 onMouseLeave={(e) => { e.currentTarget.style.backgroundColor = "rgba(0,0,0,0.05)"; e.currentTarget.style.color = "var(--text-muted)" }}
 
               >
-
-                ✕
-
+                <FaTimes size={13} />
               </button>
 
 
 
               <div style={{ textAlign: "center", marginBottom: "28px" }}>
 
-                <div style={{ display: "inline-flex", padding: "14px", backgroundColor: "rgba(37, 99, 235, 0.08)", borderRadius: "50%", marginBottom: "var(--fs-xs, 12px)", border: "1px solid rgba(37, 99, 235, 0.15)" }}>
+                <div style={{ display: "inline-flex", padding: "14px", backgroundColor: "rgba(37, 99, 235, 0.08)", borderRadius: "50%", marginBottom: "12px", border: "1px solid rgba(37, 99, 235, 0.15)" }}>
 
                   <FaCreditCard size={28} style={{ color: "var(--primary)" }} />
 
@@ -1109,7 +1135,7 @@ function PlansOffers() {
 
                 <p style={{ margin: 0, fontSize: "16px", color: "var(--primary)", fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}>
 
-                  <span style={{ fontSize: "18px" }}>📦</span> {payingPlan.title}
+                  <FaBoxOpen size={16} style={{ color: "var(--primary)" }} /> {payingPlan.title}
 
                 </p>
 
@@ -1117,11 +1143,11 @@ function PlansOffers() {
 
 
 
-              <form onSubmit={handlePayment} style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xl, 24px)" }}>
+              <form onSubmit={handlePayment} style={{ display: "flex", flexDirection: "column", gap: "24px" }}>
 
                 {/* 1. Promo Code Section */}
 
-                <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)", padding: "16px", backgroundColor: "var(--bg-main)", borderRadius: "14px", border: "1px solid var(--border)" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "12px", padding: "16px", backgroundColor: "var(--bg-main)", borderRadius: "14px", border: "1px solid var(--border)" }}>
 
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
 
@@ -1137,7 +1163,7 @@ function PlansOffers() {
 
                       type="text" 
 
-                      placeholder="e.g. DOCFREE, FESTIVE25" 
+                      placeholder="Enter promo code" 
 
                       value={appliedCoupon} 
 
@@ -1171,9 +1197,9 @@ function PlansOffers() {
 
                   </div>
 
-                  {couponError && <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--danger)", fontWeight: "600", display: "flex", alignItems: "center", gap: "4px" }}>❌ {couponError}</span>}
+                  {couponError && <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--danger)", fontWeight: "600", display: "flex", alignItems: "center", gap: "4px" }}>{couponError}</span>}
 
-                  {couponSuccess && <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--success)", fontWeight: "600", display: "flex", alignItems: "center", gap: "4px" }}>✅ {couponSuccess}</span>}
+                  {couponSuccess && <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--success)", fontWeight: "600", display: "flex", alignItems: "center", gap: "4px" }}>{couponSuccess}</span>}
 
                 </div>
 
@@ -1181,7 +1207,7 @@ function PlansOffers() {
 
                 {/* 2. Payment Method Section */}
 
-                <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)", padding: "16px", backgroundColor: "var(--bg-main)", borderRadius: "14px", border: "1px solid var(--border)" }}>
+                <div style={{ display: "flex", flexDirection: "column", gap: "12px", padding: "16px", backgroundColor: "var(--bg-main)", borderRadius: "14px", border: "1px solid var(--border)" }}>
 
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
 
@@ -1197,7 +1223,7 @@ function PlansOffers() {
 
                     onChange={(e) => setPaymentMethod(e.target.value)}
 
-                    style={{ padding: "12px 16px", borderRadius: "10px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-main)", color: "var(--text-main)", fontSize: "14px", fontWeight: 600, cursor: "pointer", outline: "none", appearance: "none" }}
+                    style={{ padding: "12px 16px", borderRadius: "10px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-main)", color: "var(--text-main)", fontSize: "14px", fontWeight: 600, cursor: "pointer", outline: "none", }}
 
                     onFocus={(e) => e.target.style.borderColor = "var(--primary)"}
 
@@ -1205,13 +1231,13 @@ function PlansOffers() {
 
                   >
 
-                    <option value="UPI">📱 UPI App / ID</option>
+                    <option value="UPI">UPI App / ID</option>
 
-                    <option value="Wallet">💳 Wallet (Balance: ₹{walletBal.toLocaleString()})</option>
+                    <option value="Wallet">Wallet (Balance: ₹{walletBal.toLocaleString("en-IN")})</option>
 
-                    <option value="Card">🏦 Credit / Debit Card</option>
+                    <option value="Card">Credit / Debit Card</option>
 
-                    <option value="Net Banking">🌐 Net Banking</option>
+                    <option value="Net Banking">Net Banking</option>
 
                   </select>
 
@@ -1247,7 +1273,7 @@ function PlansOffers() {
 
                 {paymentMethod === "Card" && (
 
-                  <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)", padding: "16px", backgroundColor: "var(--bg-main)", borderRadius: "var(--fs-xs, 12px)", border: "1px solid var(--border)" }}>
+                  <div style={{ display: "flex", flexDirection: "column", gap: "12px", padding: "16px", backgroundColor: "var(--bg-main)", borderRadius: "12px", border: "1px solid var(--border)" }}>
 
                     <input 
 
@@ -1263,7 +1289,7 @@ function PlansOffers() {
 
                       required
 
-                      style={{ padding: "var(--fs-xs, 12px)", borderRadius: "8px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-card)", color: "var(--text-main)", outline: "none" }}
+                      style={{ padding: "12px", borderRadius: "8px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-card)", color: "var(--text-main)", outline: "none" }}
 
                       onFocus={(e) => e.target.style.borderColor = "var(--primary)"}
 
@@ -1271,7 +1297,7 @@ function PlansOffers() {
 
                     />
 
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "var(--fs-xs, 12px)" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
 
                       <input 
 
@@ -1287,7 +1313,7 @@ function PlansOffers() {
 
                         required
 
-                        style={{ padding: "var(--fs-xs, 12px)", borderRadius: "8px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-card)", color: "var(--text-main)", outline: "none" }}
+                        style={{ padding: "12px", borderRadius: "8px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-card)", color: "var(--text-main)", outline: "none" }}
 
                         onFocus={(e) => e.target.style.borderColor = "var(--primary)"}
 
@@ -1309,7 +1335,7 @@ function PlansOffers() {
 
                         required
 
-                        style={{ padding: "var(--fs-xs, 12px)", borderRadius: "8px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-card)", color: "var(--text-main)", outline: "none" }}
+                        style={{ padding: "12px", borderRadius: "8px", border: "1.5px solid var(--border)", backgroundColor: "var(--bg-card)", color: "var(--text-main)", outline: "none" }}
 
                         onFocus={(e) => e.target.style.borderColor = "var(--primary)"}
 
@@ -1371,29 +1397,29 @@ function PlansOffers() {
 
                       <span>Subscription Deduction</span>
 
-                      <strong style={{ color: "var(--danger)" }}>- ₹{Math.max(0, (parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0) - discountAmount).toLocaleString()}</strong>
+                      <strong style={{ color: "var(--danger)" }}>- ₹{Math.max(0, ((Number(String(payingPlan?.price ?? "").replace(/[^\d.]/g, "")) || 0) || 0) - discountAmount).toLocaleString()}</strong>
 
                     </div>
 
-                    <div style={{ height: "1px", backgroundColor: "var(--border)", margin: "6px 0" }} />
+                    <div style={{ height: "1px", backgroundColor: "var(--bg-subtle)", margin: "6px 0" }} />
 
                     <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}>
 
                       <span>Remaining Wallet Balance</span>
 
-                      <strong style={{ color: walletBal >= Math.max(0, (parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0) - discountAmount) ? "var(--success)" : "var(--danger)" }}>
+                      <strong style={{ color: walletBal >= Math.max(0, ((Number(String(payingPlan?.price ?? "").replace(/[^\d.]/g, "")) || 0) || 0) - discountAmount) ? "var(--success)" : "var(--danger)" }}>
 
-                        ₹{Math.max(0, walletBal - Math.max(0, (parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0) - discountAmount)).toLocaleString()}
+                        ₹{Math.max(0, walletBal - Math.max(0, ((Number(String(payingPlan?.price ?? "").replace(/[^\d.]/g, "")) || 0) || 0) - discountAmount)).toLocaleString()}
 
                       </strong>
 
                     </div>
 
-                    {walletBal < Math.max(0, (parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0) - discountAmount) && (
+                    {walletBal < Math.max(0, ((Number(String(payingPlan?.price ?? "").replace(/[^\d.]/g, "")) || 0) || 0) - discountAmount) && (
 
                       <div style={{ color: "var(--danger)", fontSize: "var(--fs-xs, 12px)", fontWeight: 700, marginTop: "6px" }}>
 
-                        ⚠️ Insufficient Wallet Balance! Please select UPI/Card or add funds.
+                        Insufficient Wallet Balance. Please select UPI/Card or add funds.
 
                       </div>
 
@@ -1433,13 +1459,13 @@ function PlansOffers() {
 
                   )}
 
-                  <div style={{ height: "1px", backgroundColor: "var(--border)", margin: "14px 0" }}></div>
+                  <div style={{ height: "1px", backgroundColor: "var(--bg-subtle)", margin: "14px 0" }}></div>
 
                   <div style={{ display: "flex", justifyContent: "space-between", fontSize: "18px", fontWeight: "800", color: "var(--text-main)" }}>
 
                     <span>Total Amount</span>
 
-                    <span>₹{Math.max(0, (parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0) - discountAmount)}</span>
+                    <span>₹{Math.max(0, ((Number(String(payingPlan?.price ?? "").replace(/[^\d.]/g, "")) || 0) || 0) - discountAmount)}</span>
 
                   </div>
 
@@ -1481,7 +1507,7 @@ function PlansOffers() {
 
                     <strong style={{ display: "flex", alignItems: "center", gap: "8px", color: "var(--warning)", fontSize: "13px" }}>
 
-                      📌 View Terms & Conditions
+                      <FaFileContract size={12} style={{ marginRight: 5 }} /> View Terms & Conditions
 
                     </strong>
 
@@ -1511,7 +1537,7 @@ function PlansOffers() {
 
                   <label htmlFor="agreeTerms" style={{ fontSize: "13px", fontWeight: 600, color: "var(--text-main)", cursor: "pointer", userSelect: "none", lineHeight: "1.2" }}>
 
-                    I read and agree to the plan terms.
+                    I have read and agree to the plan terms and conditions.
 
                   </label>
 
@@ -1527,7 +1553,7 @@ function PlansOffers() {
                       type="submit" 
                       disabled={isPayDisabled}
                       style={{
-                        width: "100%", padding: "16px", border: "none", borderRadius: "var(--fs-xs, 12px)", marginTop: "4px",
+                        width: "100%", padding: "16px", border: "none", borderRadius: "12px", marginTop: "4px",
                         fontSize: "16px", fontWeight: 800, cursor: isPayDisabled ? "not-allowed" : "pointer",
                         background: btnTheme.bg,
                         backgroundColor: btnTheme.bg,
@@ -1539,7 +1565,7 @@ function PlansOffers() {
                       onMouseEnter={(e) => { if (!isPayDisabled) e.currentTarget.style.transform = "translateY(-2px)"; }}
                       onMouseLeave={(e) => { if (!isPayDisabled) e.currentTarget.style.transform = "translateY(0)"; }}
                     >
-                      {paymentProcessing ? "Verifying Payment Details... ⚡" : `Confirm & Pay ₹${Math.max(0, (parseInt(payingPlan.price.replace(/[^\d]/g, ""), 10) || 0) - discountAmount)} Now`}
+                      {paymentProcessing ? "Verifying Payment Details..." : `Confirm & Pay ₹${Math.max(0, ((Number(String(payingPlan?.price ?? "").replace(/[^\d.]/g, "")) || 0) || 0) - discountAmount)} Now`}
                     </button>
                   );
                 })()}
@@ -1611,16 +1637,14 @@ function PlansOffers() {
                 onMouseLeave={(e) => e.currentTarget.style.color = "var(--text-muted)"}
 
               >
-
-                ✕
-
+                <FaTimes size={13} />
               </button>
 
 
 
-              <div style={{ textAlign: "center", marginBottom: "var(--fs-xl, 24px)" }}>
+              <div style={{ textAlign: "center", marginBottom: "24px" }}>
 
-                <span style={{ fontSize: "36px", display: "block", marginBottom: "10px" }}>📌</span>
+                <FaFileContract size={30} style={{ color: "var(--primary)", display: "block", margin: "0 auto 10px" }} />
 
                 <h3 style={{ margin: "10px 0 6px 0", fontSize: "20px", fontWeight: 800 }}>
 
@@ -1642,7 +1666,7 @@ function PlansOffers() {
 
                 {/* Price / Discount Info */}
 
-                <div style={{ backgroundColor: "var(--border)", borderRadius: "8px", padding: "var(--fs-xs, 12px)", border: "1px solid var(--border)", display: "flex", justifyContent: "space-between" }}>
+                <div style={{ backgroundColor: "var(--bg-subtle)", borderRadius: "8px", padding: "12px", border: "1px solid var(--border)", display: "flex", justifyContent: "space-between" }}>
 
                   <span style={{ fontWeight: 600 }}>Rate / Benefit:</span>
 
@@ -1662,7 +1686,7 @@ function PlansOffers() {
 
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
 
-                        <span>💰</span>
+                        <FaMoneyBillWave size={14} style={{ color: "var(--success)" }} />
 
                         <div>
 
@@ -1680,7 +1704,7 @@ function PlansOffers() {
 
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
 
-                        <span>🛠️</span>
+                        <FaTools size={14} style={{ color: "var(--primary)" }} />
 
                         <div>
 
@@ -1698,7 +1722,7 @@ function PlansOffers() {
 
                       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
 
-                        <span>📍</span>
+                        <FaMapMarkerAlt size={14} style={{ color: "var(--primary)" }} />
 
                         <div>
 
@@ -1724,7 +1748,7 @@ function PlansOffers() {
 
                   <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
 
-                    <span>📅</span>
+                    <FaCalendarAlt size={14} style={{ color: "var(--primary)" }} />
 
                     <div>
 
@@ -1752,7 +1776,7 @@ function PlansOffers() {
 
                     lineHeight: "1.6", color: "var(--text-main)", fontStyle: "italic", 
 
-                    backgroundColor: "rgba(0,0,0,0.02)", padding: "var(--fs-xs, 12px)", borderRadius: "8px", 
+                    backgroundColor: "rgba(0,0,0,0.02)", padding: "12px", borderRadius: "8px", 
 
                     border: "1px solid var(--border)"
 
@@ -1772,7 +1796,7 @@ function PlansOffers() {
 
                   style={{
 
-                    width: "100%", padding: "var(--fs-xs, 12px)", border: "none", borderRadius: "10px", 
+                    width: "100%", padding: "12px", border: "none", borderRadius: "10px", 
 
                     fontSize: "14px", fontWeight: 700, cursor: "pointer",
 

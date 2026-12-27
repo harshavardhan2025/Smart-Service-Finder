@@ -29,10 +29,10 @@ import {
 import { getWalletBalance, addToWallet, syncWalletFromServer, setWalletBalance } from "../utils/wallet";
 
 const STATUS_STYLE = {
-  Paid:     { color: "var(--success)", bg: "#dcfce7" },
-  Pending:  { color: "var(--warning)", bg: "#fef3c7" },
-  Refunded: { color: "#425664", bg: "#b4d0e7" },
-  Completed: { color: "var(--success)", bg: "#dcfce7" }
+  Paid:      { color: "var(--text-success)", bg: "var(--success-light)" },
+  Pending:   { color: "var(--text-warning)", bg: "var(--warning-light)" },
+  Refunded:  { color: "var(--text-info)", bg: "var(--info-light)" },
+  Completed: { color: "var(--text-success)", bg: "var(--success-light)" }
 };
 
 const defaultProfile = {
@@ -91,16 +91,19 @@ function Profile() {
 
   const fetchUserData = async () => {
     try {
-       const currentBal = await syncWalletFromServer();
-       setWalletBal(currentBal);
+      const currentBal = await syncWalletFromServer();
+      setWalletBal(currentBal);
 
-       const resp = await fetch(`/api/transactions?user=${encodeURIComponent(currentUsr)}`);
-       if (resp.ok) {
-          const data = await resp.json();
-          const userSpecific = data.filter(t => t.customer === currentUsr);
-          setTxnHistory(userSpecific);
-       }
-    } catch(err) { console.error("Profile ledger load fail"); }
+      const token = sessionStorage.getItem("authToken") || "";
+      if (!token) return;
+      const resp = await fetch(`/api/transactions?user=${encodeURIComponent(currentUsr)}`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        if (Array.isArray(data)) setTxnHistory(data);
+      }
+    } catch (err) { console.error("Profile ledger load fail"); }
   };
 
   useEffect(() => {
@@ -116,19 +119,8 @@ function Profile() {
   }, []);
 
   const handleConfirmAddMoney = async () => {
-    if (topUpAmount <= 0) {
-      showToast("⚠️ Please enter a valid top-up amount!");
-      return;
-    }
-    setTopUpProcessing(true);
-    setTimeout(async () => {
-      const newBal = await addToWallet(topUpAmount, "User Wallet Top-up", "UPI Topup");
-      setWalletBal(newBal);
-      setTopUpProcessing(false);
-      setShowAddMoneyModal(false);
-      showToast(`🎉 ₹${topUpAmount} added to your Wallet balance! New Balance: ₹${newBal.toLocaleString()}`);
-      fetchUserData();
-    }, 1000);
+    setShowAddMoneyModal(false);
+    showToast("Wallet top-ups require verified payment gateway confirmation or Admin credit.");
   };
 
   const PREVIEW_COUNT = 2;
@@ -142,11 +134,11 @@ function Profile() {
 
   const handleSave = async () => {
     if (!draft.name?.trim()) {
-      showToast("⚠️ Full Name cannot be empty!");
+      showToast("Full Name cannot be empty!");
       return;
     }
     if (!draft.location?.trim()) {
-      showToast("⚠️ Location cannot be empty!");
+      showToast("Location cannot be empty!");
       return;
     }
     try {
@@ -173,7 +165,7 @@ function Profile() {
           setProfile(updated);
           setDraft(updated);
           setEditing(false);
-          showToast("✅ Name and Location updated successfully!");
+          showToast("Name and Location updated successfully!");
           
           // Sync sessions
           sessionStorage.setItem("userName", draft.name.trim());
@@ -189,17 +181,17 @@ function Profile() {
           window.dispatchEvent(new Event("storage"));
         } else {
           const errData = await resp.json();
-          showToast(`🛑 Update failed: ${errData.error || "Please try again."}`);
+          showToast(`Update failed: ${errData.error || "Please try again."}`);
         }
       } else {
         const updated = { ...profile, name: draft.name.trim(), location: draft.location.trim() };
         setProfile(updated);
         setDraft(updated);
         setEditing(false);
-        showToast("✅ Profile updated locally!");
+        showToast("Profile updated locally!");
       }
     } catch (err) {
-      showToast("🛑 Network error updating profile.");
+      showToast("Network error updating profile.");
     }
   };
 
@@ -230,8 +222,7 @@ function Profile() {
             position: "fixed",
             top: "20px",
             right: "20px",
-            backgroundcolor: "var(--text-main)",
-            color: "white",
+            backgroundColor: "var(--primary)", color: "#ffffff",
             padding: "14px 20px",
             borderRadius: "10px",
             zIndex: 9999,
@@ -248,15 +239,13 @@ function Profile() {
       <div
         className="dashboard-header-block"
         style={{
-          background: "linear-gradient(135deg, var(--text-main) 0%, #1e3a5f 100%)",
+          background: "var(--hero-bg)",
           color: "white",
-          padding: "30px 20px 50px 20px"
+          padding: "30px clamp(16px, 2.5vw, 36px) 54px clamp(16px, 2.5vw, 36px)"
         }}
       >
         <Link
-          to="/"
-          style={{
-            color: "var(--text-secondary)",
+          to="/" style={{ color: "rgba(255,255,255,0.88)",
             textDecoration: "none",
             fontSize: "14px",
             display: "inline-flex",
@@ -276,7 +265,7 @@ function Profile() {
       </div>
 
       {/* Avatar Card — overlaps header */}
-      <div className="profile-content" style={{ maxWidth: "680px", margin: "-36px auto 0 auto", padding: "0 20px" }}>
+      <div className="profile-content" style={{ maxWidth: "720px", width: "100%", margin: "-36px auto 0 auto", padding: "0 clamp(16px, 2.5vw, 24px)", boxSizing: "border-box" }}>
         <div
           className="profile-card premium-card"
           style={{
@@ -318,7 +307,7 @@ function Profile() {
             <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
               <span
                 style={{
-                  backgroundColor: "#b4d0e7",
+                  backgroundColor: "var(--info-light)",
                   color: "var(--primary)",
                   padding: "3px 10px",
                   borderRadius: "20px",
@@ -396,15 +385,15 @@ function Profile() {
             </div>
 
             {/* Loyalty Tier Progress Card */}
-            <div className="wallet-loyalty-card" style={{ flex: 1, minWidth: "200px", padding: "20px", borderRadius: "16px", background: "linear-gradient(135deg, #ffb300, #ff8f00)", color: "white" }}>
+            <div className="wallet-loyalty-card" style={{ flex: 1, minWidth: "200px", padding: "20px", borderRadius: "16px", background: "linear-gradient(135deg, #b45309, #92400e)", color: "#ffffff" }}>
               <div style={{ fontSize: "var(--fs-xs, 12px)", opacity: 0.9, fontWeight: 600, textTransform: "uppercase" }}>Loyalty Tier Status</div>
               <div style={{ fontSize: "var(--fs-xl, 24px)", fontWeight: 800, margin: "8px 0", display: "flex", alignItems: "center", gap: "6px" }}>
-                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FaCrown style={{ color: "#ffd700" }} /> Gold Member</span>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FaCrown style={{ color: "#ffd700" }} /> Rewards Member</span>
               </div>
               {/* Progress bar to Platinum */}
-              <div style={{ fontSize: "var(--fs-xs, 12px)", opacity: 0.9, marginBottom: "6px" }}>750 / 1,000 Points (250 more to Platinum)</div>
+              <div style={{ fontSize: "var(--fs-xs, 12px)", opacity: 0.9, marginBottom: "6px" }}>Earn points with every completed booking</div>
               <div style={{ width: "100%", height: "8px", backgroundColor: "rgba(255,255,255,0.3)", borderRadius: "4px", overflow: "hidden" }}>
-                <div style={{ width: "75%", height: "100%", backgroundColor: "var(--bg-card)", borderRadius: "4px" }} />
+                <div style={{ width: "100%", height: "100%", backgroundColor: "var(--bg-card)", borderRadius: "4px" }} />
               </div>
             </div>
           </div>
@@ -590,12 +579,12 @@ function Profile() {
               </div>
 
               {/* Action Buttons */}
-              <div style={{ display: "flex", gap: "var(--fs-xs, 12px)", marginTop: "4px" }}>
+              <div style={{ display: "flex", gap: "12px", marginTop: "4px" }}>
                 <button
                   onClick={handleSave}
                   style={{
                     flex: 1,
-                    padding: "var(--fs-xs, 12px)",
+                    padding: "12px",
                     background: "linear-gradient(135deg, var(--primary), var(--primary-dark))",
                     color: "white",
                     border: "none",
@@ -611,7 +600,7 @@ function Profile() {
                   onClick={handleCancel}
                   style={{
                     flex: 1,
-                    padding: "var(--fs-xs, 12px)",
+                    padding: "12px",
                     backgroundColor: "var(--bg-card)",
                     color: "var(--text-secondary)",
                     border: "1.5px solid #e2e8f0",
@@ -676,12 +665,12 @@ function Profile() {
             </h3>
             {/* Total Spent */}
             <div style={{ backgroundColor: "var(--success-light)", borderRadius: "10px", padding: "6px 14px", fontSize: "13px", color: "var(--success)", fontWeight: 700 }}>
-              Total Spent: ₹{txnHistory.filter(t => t.status === "Paid" && t.method !== "Cashback").reduce((s, t) => s + t.amount, 0)}
+              Total Spent: ₹{Number(txnHistory.filter(t => t.status === "Paid" && t.method !== "Cashback").reduce((s, t) => s + t.amount, 0) || 0).toLocaleString("en-IN")}
             </div>
           </div>
 
           {/* Summary Pills */}
-          <div className="txn-status-pills" style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "var(--fs-xs, 12px)" }}>
+          <div className="txn-status-pills" style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
             {Object.entries(STATUS_STYLE).map(([status, style]) => (
               <span
                 key={status}
@@ -710,7 +699,7 @@ function Profile() {
                   key={txnIdentifier}
                   style={{
                     border: `1.5px solid ${isOpen ? "var(--primary)" : "var(--border-color)"}`,
-                    borderRadius: "var(--fs-xs, 12px)",
+                    borderRadius: "12px",
                     overflow: "hidden",
                     transition: "border 0.2s"
                   }}
@@ -728,7 +717,7 @@ function Profile() {
                       transition: "background 0.2s"
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
                       <span style={{ fontSize: "22px" }}>{txn.icon}</span>
                       <div>
                         <p style={{ margin: 0, fontWeight: 700, fontSize: "14px", color: "var(--text-main)" }}>{txn.service}</p>
@@ -791,7 +780,7 @@ function Profile() {
                 justifyContent: "center",
                 gap: "8px",
                 width: "100%",
-                marginTop: "var(--fs-xs, 12px)",
+                marginTop: "12px",
                 padding: "11px",
                 backgroundColor: showAllTxn ? "var(--primary-light)" : "rgba(198, 173, 143, 0.15)",
                 color: showAllTxn ? "var(--text-secondary)" : "var(--primary)",
@@ -817,7 +806,7 @@ function Profile() {
           <h3 style={{ margin: "0 0 14px 0", fontSize: "16px", fontWeight: 700, color: "var(--text-main)" }}>
             <FaLink style={{ color: "var(--primary)" }} /> Quick Links
           </h3>
-          <div style={{ display: "flex", gap: "var(--fs-xs, 12px)", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "12px", flexWrap: "wrap" }}>
             {[
               { to: "/my-bookings", label: "My Bookings", icon: FaClipboardList, color: "#2196F3", bg: "#eff6ff" },
               { to: "/reviews", label: "Rewards", icon: FaGift, color: "#7c3aed", bg: "#f5f3ff" },
@@ -925,7 +914,7 @@ function Profile() {
                 onChange={(e) => setTopUpAmount(parseFloat(e.target.value) || 0)}
                 style={{
                   width: "100%",
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   border: "1.5px solid #cbd5e1",
                   fontSize: "16px",
@@ -946,7 +935,7 @@ function Profile() {
                   backgroundColor: "var(--primary)",
                   color: "white",
                   border: "none",
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   fontWeight: 800,
                   fontSize: "14px",
@@ -963,7 +952,7 @@ function Profile() {
                   backgroundColor: "var(--bg-card-hover)",
                   color: "var(--text-secondary)",
                   border: "1px solid #cbd5e1",
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   fontWeight: 700,
                   fontSize: "14px",

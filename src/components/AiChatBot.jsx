@@ -346,18 +346,30 @@ const zyStyles = `
     opacity: 0.8;
   }
 
+  .zy-messages {
+    scrollbar-width: none;
+  }
+  .zy-messages.is-scrolling {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+  }
   .zy-messages::-webkit-scrollbar {
-    width: 5px;
+    width: 4px;
+  }
+  .zy-messages::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
   }
   .zy-messages::-webkit-scrollbar-track {
     background: transparent;
   }
   .zy-messages::-webkit-scrollbar-thumb {
-    background: var(--primary-glow);
+    background: transparent;
     border-radius: 10px;
   }
-  .zy-messages::-webkit-scrollbar-thumb:hover {
-    background: var(--primary);
+  .zy-messages.is-scrolling::-webkit-scrollbar-thumb {
+    background: rgba(100, 116, 139, 0.45);
   }
   @media (max-width: 768px) {
     .zy-fab {
@@ -1235,7 +1247,7 @@ function AiChatBot() {
               style={{
                 display: "flex",
                 alignItems: "center",
-                gap: "var(--fs-xs, 12px)",
+                gap: "12px",
                 position: "relative",
                 zIndex: 1,
               }}
@@ -1465,8 +1477,7 @@ function AiChatBot() {
                     {message.link && (
                       <div
                         style={{
-                          marginTop:
-                            "var(--fs-xs, 12px)",
+                          marginTop: "12px",
                         }}
                       >
                         <Link
@@ -1689,7 +1700,7 @@ function AiChatBot() {
                                   style={{
                                     display:
                                       "flex",
-                                    gap: "var(--fs-xs, 12px)",
+                                    gap: "12px",
                                     flexWrap:
                                       "wrap",
                                     fontSize:
@@ -1807,8 +1818,7 @@ function AiChatBot() {
                       {message.link && (
                         <div
                           style={{
-                            marginTop:
-                              "var(--fs-xs, 12px)",
+                            marginTop: "12px",
                           }}
                         >
                           <Link

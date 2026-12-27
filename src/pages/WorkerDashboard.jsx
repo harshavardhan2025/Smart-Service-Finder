@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef } from "react";
+import { clearAuthState, getAuthHeaders, parsePrice } from "../utils/common";
 import { useLocation, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import RouteMap from "../components/RouteMap";
+import { FaCircle, FaClipboardList, FaStar, FaBell, FaMoneyBillWave, FaUser, FaShieldAlt, FaExclamationTriangle, FaHardHat, FaCommentDots, FaLock, FaCheckCircle, FaClock, FaTrophy, FaAward, FaBroom } from "react-icons/fa";
 import SecurityLogs from "../components/SecurityLogs";
 import SkeletonLoader from "../components/SkeletonLoader";
 
@@ -202,24 +204,21 @@ function WorkerDashboard() {
         userPhone = uData.phone || "Not Provided";
       }
 
-      // 2. DISCOVER AUTHENTIC WORKER ID VIA EMAIL INDEXING
-      const workerResp = await fetch(`/api/workers?adminView=true`);
+      // 2. FETCH AUTHENTICATED WORKER'S OWN PROFILE (never query ?adminView=true!)
+      const workerResp = await fetch(`/api/workers/me`, {
+        headers: getAuthHeaders()
+      });
       if (workerResp.ok) {
-        const allWorkers = await workerResp.json();
-        const match = allWorkers.find(w => 
-          (w.email && userEmail && w.email.toLowerCase() === userEmail.toLowerCase()) || 
-          w._id === currentUserId
-        );
-        if (match) {
-          // 🛑 CRITICAL SECURITY FIREWALL: Eject instantly if admin has issued a block verdict!
+        const match = await workerResp.json();
+        if (match && match._id) {
           if (match.status === "Blocked") {
-             alert("🚨 CRITICAL ALERT: Access Revoked.\n\nYour professional account has been permanently BLOCKED by administration due to platform violations. Logging out now.");
-             sessionStorage.clear();
-             window.location.href = "/login";
-             return;
+            alert("CRITICAL ALERT: Access Revoked.\n\nYour professional account has been permanently BLOCKED by administration. Logging out now.");
+            clearAuthState();
+            window.location.href = "/login";
+            return;
           }
 
-          targetWorkerMongoId = match._id; // Authentic Primary Key established
+          targetWorkerMongoId = match._id;
           const p = {
             name: match.name,
             profession: match.service,
@@ -227,61 +226,60 @@ function WorkerDashboard() {
             email: match.email,
             city: match.city,
             rating: match.rating || 5.0,
-            walletBalance: match.walletBalance || 0,
+            walletBalance: parsePrice(match.walletBalance, 0),
             totalReviews: match.reviews || 0,
             joinedDate: "May 2026",
             mongoId: match._id,
-            photo: match.service && match.service.includes("Doctors") ? "🩺" : "👷"
+            photo: match.service && String(match.service).includes("Doctors") ? "🩺" : "👷"
           };
           setProfile(p);
-          // Only update editProfile draft if user is not actively editing
           if (!editModeRef.current) {
             setEditProfile(p);
           }
           setIsActive(match.status === "Active");
-        } else if (sessionStorage.getItem("userRole") !== "admin") {
-          // No worker record found in DB for this email -> immediately eject to Customer Home
-          console.warn("No worker record found in database for email:", userEmail);
-          sessionStorage.setItem("userRole", "user");
-          sessionStorage.setItem("isWorker", "false");
-          sessionStorage.removeItem("loggedInWorkerId");
-          sessionStorage.removeItem("workerSession_email");
-          sessionStorage.removeItem("workerSession_profileId");
-          sessionStorage.removeItem("workerSession_name");
-          alert("⚠️ No Service Provider profile exists for this account.\n\nRedirecting to Customer Home.");
-          navigate("/");
-          return;
         }
+      } else if (workerResp.status === 404 && sessionStorage.getItem("userRole") !== "admin") {
+        console.warn("No worker record found in database for email:", userEmail);
+        sessionStorage.setItem("userRole", "user");
+        sessionStorage.setItem("isWorker", "false");
+        sessionStorage.removeItem("loggedInWorkerId");
+        sessionStorage.removeItem("workerSession_email");
+        sessionStorage.removeItem("workerSession_profileId");
+        sessionStorage.removeItem("workerSession_name");
+        alert("No Service Provider profile exists for this account.\n\nRedirecting to Customer Home.");
+        navigate("/");
+        return;
       }
 
       // 2. EXECUTE RELATIONAL QUERY USING AUTHENTIC PRIMARY KEY
       if (targetWorkerMongoId) {
-        const bookingResp = await fetch(`/api/bookings?worker_id=${targetWorkerMongoId}`, {
-          headers: {
-            "Authorization": `Bearer ${sessionStorage.getItem("authToken")}`
-          }
+        const bookingResp = await fetch(`/api/bookings?worker_id=${encodeURIComponent(targetWorkerMongoId)}`, {
+          headers: getAuthHeaders()
         });
         if (bookingResp.ok) {
           const data = await bookingResp.json();
-          setBookings(data);
+          if (Array.isArray(data)) setBookings(data);
         }
 
-        const reviewResp = await fetch(`/api/reviews?worker_id=${targetWorkerMongoId}`);
+        const reviewResp = await fetch(`/api/reviews?worker_id=${encodeURIComponent(targetWorkerMongoId)}`);
         if (reviewResp.ok) {
           const data = await reviewResp.json();
-          setWorkerReviews(data);
+          if (Array.isArray(data)) setWorkerReviews(data);
         }
       }
 
-      // 3. REAL-TIME DISPATCH RESOLUTION HOOK: Monitor if administrators resolved active SOS physically
-      if (activeSosNotificationId && sosActive) {
-        const sosCheckResp = await fetch(`/api/notifications/${activeSosNotificationId}`);
+      // 3. REAL-TIME DISPATCH RESOLUTION HOOK
+      const latestSosId = sessionStorage.getItem("activeSosNotificationId") || activeSosNotificationId;
+      const isSosLive = sessionStorage.getItem("sosActive") === "true" || sosActive;
+      if (latestSosId && isSosLive) {
+        const sosCheckResp = await fetch(`/api/notifications/${encodeURIComponent(latestSosId)}`, {
+          headers: getAuthHeaders()
+        });
         if (sosCheckResp.ok) {
-           const checkData = await sosCheckResp.json();
-           if (checkData.success && checkData.notification) {
-              // Handshake Protocol: Set indicator rather than forced UI cancellation
-              setAdminResolvedAlert(checkData.notification.is_read);
-           }
+          const checkData = await sosCheckResp.json();
+          if (checkData.success && checkData.notification) {
+            setAdminResolvedAlert(checkData.notification.is_read);
+          }
         }
       }
     } catch (err) {
@@ -294,7 +292,7 @@ function WorkerDashboard() {
   const handleAcceptOrder = async (bookingId) => {
     const currentBusy = bookings.some(b => ["Accepted", "On the Way", "Started"].includes(b.status));
     if (currentBusy) {
-      alert("❌ CONCURRENCY BLOCKED!\n\nYou are already actively executing an ongoing ride or job order! Complete your current assignment before accepting another task.");
+      alert("CONCURRENCY BLOCKED!\n\nYou are already actively executing an ongoing ride or job order! Complete your current assignment before accepting another task.");
       return;
     }
 
@@ -307,7 +305,7 @@ function WorkerDashboard() {
          },
          body: JSON.stringify({ status: "Accepted" })
       });
-      alert("✅ Order accepted successfully! The customer has been notified. 🚀");
+      alert("Order accepted successfully! The customer has been notified.");
       syncStore();
     } catch (err) { alert("Update failed"); }
   };
@@ -324,14 +322,14 @@ function WorkerDashboard() {
       });
       const data = await res.json();
       if (res.ok) {
-        alert(`✅ Status updated to: ${newStatus}`);
+        alert(`Status updated to: ${newStatus}`);
         syncStore();
       } else {
-        alert(`🛑 Status Update Failed!\n\n${data.error || "Unable to update booking status. Please try again."}`);
+        alert(`Status Update Failed!\n\n${data.error || "Unable to update booking status. Please try again."}`);
       }
     } catch (err) {
       console.error(err);
-      alert("🛑 Network Error: Could not reach the server. Please check your connection and try again.");
+      alert("Network Error: Could not reach the server. Please check your connection and try again.");
     }
   };
 
@@ -350,15 +348,15 @@ function WorkerDashboard() {
       });
       const data = await res.json();
       if (res.ok) {
-        alert("✅ Order Rejected Successfully!\n\nThe customer has been fully refunded.");
+        alert("Order Rejected Successfully!\n\nThe customer has been fully refunded.");
         setActiveRejectBooking(null);
         syncStore();
       } else {
-        alert(`🛑 Rejection Failed!\n\n${data.error || "Unable to reject this booking. Please try again."}`);
+        alert(`Rejection Failed!\n\n${data.error || "Unable to reject this booking. Please try again."}`);
       }
     } catch (err) {
       console.error(err);
-      alert("🛑 Network Error: Could not reach the server. Please check your connection and try again.");
+      alert("Network Error: Could not reach the server. Please check your connection and try again.");
     } finally {
       setSubmittingReject(false);
     }
@@ -367,15 +365,15 @@ function WorkerDashboard() {
   const handleTriggerSOS = async () => {
     const hasOngoingJob = bookings.some(b => ["Accepted", "On the Way", "Started"].includes(b.status));
     if (!isActive) {
-      alert("❌ SOS CANCELLED: Emergency Broadcast restricts mobilization to active profiles. Toggle status to 'Active' to initiate.");
+      alert("SOS CANCELLED: Emergency Broadcast restricts mobilization to active profiles. Toggle status to 'Active' to initiate.");
       return;
     }
     if (!hasOngoingJob) {
-      alert("❌ SOS BLOCKED: Dispatch telemetry remains dormant in idle times. SOS functions strictly during active, accepted, or ongoing consumer rides.");
+      alert("SOS BLOCKED: Dispatch telemetry remains dormant in idle times. SOS functions strictly during active, accepted, or ongoing consumer rides.");
       return;
     }
 
-    if (!window.confirm("⚠️ WARNING: This will immediately alert emergency responders and platform administrators with your current location. Do you wish to proceed?")) {
+    if (!window.confirm("WARNING: This will immediately alert emergency responders and platform administrators with your current location. Do you wish to proceed?")) {
       return;
     }
     setSosLoading(true);
@@ -395,22 +393,25 @@ function WorkerDashboard() {
 
         const res = await fetch("/api/security/sos", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: getAuthHeaders(),
           body: JSON.stringify(body),
         });
         
         if (res.ok) {
           const data = await res.json();
-          if (data.success && data.notification) {
-             setActiveSosNotificationId(data.notification._id);
+          const notifId = data.notificationId || data.notification?._id;
+          if (data.success && notifId) {
+             setActiveSosNotificationId(notifId);
+             sessionStorage.setItem("activeSosNotificationId", String(notifId));
           }
+          sessionStorage.setItem("sosActive", "true");
           setSosActive(true);
-          alert("🚨 SOS ALERT BROADCASTED TO ADMIN & EMERGENCY TEAMS! Please stay calm. Assistance is being mobilized.");
+          alert("SOS ALERT BROADCASTED TO ADMIN & EMERGENCY TEAMS! Please stay calm. Assistance is being mobilized.");
         } else {
           throw new Error("Failed to broadcast");
         }
       } catch(err) {
-        alert("❌ Network fail broadcasting SOS. Please CALL emergency services immediately at 112 or 100.");
+        alert("Network fail broadcasting SOS. Please CALL emergency services immediately at 112 or 100.");
       } finally {
         setSosLoading(false);
       }
@@ -456,20 +457,17 @@ function WorkerDashboard() {
 
   // ── GRANULAR REVENUE ACCOUNTING SUBSYSTEM ──
   
-  // 1. Fully Paid Out & Available in physical account (Admin cleared)
   const releasedEarnings = bookings
     .filter(b => b.status === "Paid Out")
-    .reduce((sum, b) => sum + (parseFloat(b.price) || parseFloat(b.amount) || 0), 0);
+    .reduce((sum, b) => sum + parsePrice(b.price ?? b.amount, 0), 0);
 
-  // 2. Job complete, but funds are physically held in platform Escrow awaiting Admin disbursement
   const pendingEscrow = bookings
     .filter(b => b.status === "Completed")
-    .reduce((sum, b) => sum + (parseFloat(b.price) || parseFloat(b.amount) || 0), 0);
+    .reduce((sum, b) => sum + parsePrice(b.price ?? b.amount, 0), 0);
 
-  // 3. Ongoing, accepted, or queued jobs representing future pipeline value
   const upcomingProjected = bookings
-    .filter(b => ["Pending", "Accepted", "On the Way", "Started"].includes(b.status))
-    .reduce((sum, b) => sum + (parseFloat(b.price) || parseFloat(b.amount) || 0), 0);
+    .filter(b => ["Pending", "Upcoming", "Accepted", "On the Way", "Started"].includes(b.status))
+    .reduce((sum, b) => sum + parsePrice(b.price ?? b.amount, 0), 0);
 
 
   // Combine real DB notifications with the bookings map
@@ -508,21 +506,38 @@ function WorkerDashboard() {
 
   const pendingBookingsCount = bookings.filter(b => b.status === "Pending").length;
   const sidebarTabs = [
-    { id: "status",        label: "My Status",          icon: "🟢" },
-    { id: "bookings",      label: "My Bookings",         icon: "📋", badge: pendingBookingsCount },
-    { id: "reviews",       label: "Reviews & Feedback",  icon: "⭐" },
-    { id: "notifications", label: `Alerts`,              icon: "🔔", badge: unreadCount },
-    { id: "earnings",      label: "My Earnings",         icon: "💰" },
-    { id: "profile",       label: "My Profile",          icon: "👤" },
-    { id: "security-logs", label: "Security Logs",       icon: "🛡️" },
-    { id: "sos",           label: "SOS Emergency",        icon: "🚨" },
+    { id: "status",        label: "My Status",          icon: <FaCircle size={10} style={{ color: isActive ? "var(--success)" : "var(--danger)" }} /> },
+    { id: "bookings",      label: "My Bookings",         icon: <FaClipboardList size={14} />, badge: pendingBookingsCount },
+    { id: "reviews",       label: "Reviews & Feedback",  icon: <FaStar size={14} /> },
+    { id: "notifications", label: `Alerts`,              icon: <FaBell size={14} />, badge: unreadCount },
+    { id: "earnings",      label: "My Earnings",         icon: <FaMoneyBillWave size={14} /> },
+    { id: "profile",       label: "My Profile",          icon: <FaUser size={14} /> },
+    { id: "security-logs", label: "Security Logs",       icon: <FaShieldAlt size={14} /> },
+    { id: "sos",           label: "SOS Emergency",        icon: <FaExclamationTriangle size={14} style={{ color: "var(--danger)" }} /> },
   ];
 
-  const statusStyle = (s) => ({
-    padding: "4px 10px", borderRadius: "20px", fontSize: "var(--fs-xs, 12px)", fontWeight: 700,
-    backgroundColor: s === "Completed" ? "var(--primary-light)" : s === "Upcoming" ? "var(--warning-light)" : s === "Accepted" ? "var(--primary-light)" : "var(--danger-light)",
-    color: s === "Completed" ? "var(--primary-dark)" : s === "Upcoming" ? "var(--warning)" : s === "Accepted" ? "var(--success)" : "var(--danger)"
-  });
+  const statusStyle = (s) => {
+    const map = {
+      "Paid Out":             { bg: "var(--success-light)", color: "var(--text-success)", border: "var(--success-border)" },
+      "Accepted":             { bg: "var(--success-light)", color: "var(--text-success)", border: "var(--success-border)" },
+      "Completed":            { bg: "var(--info-light)",    color: "var(--text-info)",    border: "var(--info-border)" },
+      "On the Way":           { bg: "var(--info-light)",    color: "var(--text-info)",    border: "var(--info-border)" },
+      "Started":              { bg: "var(--warning-light)", color: "var(--text-warning)", border: "var(--warning-border)" },
+      "Pending":              { bg: "var(--warning-light)", color: "var(--text-warning)", border: "var(--warning-border)" },
+      "Upcoming":             { bg: "var(--warning-light)", color: "var(--text-warning)", border: "var(--warning-border)" },
+      "Cancellation Pending": { bg: "var(--warning-light)", color: "var(--text-warning)", border: "var(--warning-border)" },
+    };
+    const st = map[s] || { bg: "var(--danger-light)", color: "var(--text-danger)", border: "var(--danger-border)" };
+    return {
+      padding: "4px 10px",
+      borderRadius: "999px",
+      fontSize: "12px",
+      fontWeight: 700,
+      backgroundColor: st.bg,
+      color: st.color,
+      border: `1px solid ${st.border}`,
+    };
+  };
 
   const handleSaveProfile = async () => {
     if (!editProfile.name?.trim()) {
@@ -539,14 +554,12 @@ function WorkerDashboard() {
       const userEmail = sessionStorage.getItem("userEmail");
       let targetWorkerMongoId = profile.mongoId || sessionStorage.getItem("workerProfileId") || sessionStorage.getItem("loggedInWorkerId");
 
-      // Dynamic fallback: discover worker ID from workers list if missing
-      if (!targetWorkerMongoId && userEmail) {
+      if (!targetWorkerMongoId && token) {
         try {
-          const wResp = await fetch("/api/workers?adminView=true");
+          const wResp = await fetch("/api/workers/me", { headers: getAuthHeaders() });
           if (wResp.ok) {
-            const wList = await wResp.json();
-            const found = wList.find(w => (w.email && w.email.toLowerCase() === userEmail.toLowerCase()) || w._id === userId);
-            if (found) targetWorkerMongoId = found._id;
+            const found = await wResp.json();
+            if (found && found._id) targetWorkerMongoId = found._id;
           }
         } catch (e) {
           console.warn("Fallback worker ID lookup failed:", e);
@@ -635,13 +648,13 @@ function WorkerDashboard() {
           <div className="dashboard-sidebar">
           
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
-            <span style={{ fontSize: 36 }}>{profile.photo || "👷"}</span>
+            <FaHardHat size={28} style={{ color: "var(--primary)" }} />
             <div>
               <div style={{ fontWeight: 800, fontSize: 16, color: "var(--text-primary)" }}>{profile.name}</div>
               <div style={{ fontSize: 12, color: "var(--text-secondary)" }}>{profile.profession}</div>
               <div style={{ marginTop: 4 }}>
                 <span style={{ fontSize: 11, padding: "2px 8px", borderRadius: 20, fontWeight: 700, backgroundColor: isActive ? "#16a34a" : "#dc2626", color: "white" }}>
-                  {isActive ? "🟢 Active" : "🔴 Inactive"}
+                  {isActive ? "Active" : "Inactive"}
                 </span>
               </div>
             </div>
@@ -719,7 +732,7 @@ function WorkerDashboard() {
           <div className={`worker-status-banner ${isActive ? "worker-status-online" : "worker-status-offline"}`}>
             <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
               <span className={`status-dot ${isActive ? "status-dot-online" : "status-dot-offline"}`} />
-              <span>{isActive ? "🟢 You are ONLINE — Customers can find and book you" : "🔴 You are OFFLINE — You are hidden from customer searches"}</span>
+              <span>{isActive ? "ONLINE — Customers can find and book you" : "OFFLINE — You are hidden from customer searches"}</span>
             </div>
             <button
               onClick={async () => {
@@ -750,17 +763,17 @@ function WorkerDashboard() {
           {activeTab === "status" && (
             <div className="fade-in">
               <div className="section-header">
-                <h2>🟢 My Availability Status</h2>
+                <h2>My Availability Status</h2>
                 <p>Control whether customers can see and book your services</p>
               </div>
               <div className="premium-card" style={{ maxWidth: 480 }}>
                 <div style={{ textAlign: "center", marginBottom: 28 }}>
-                  <div style={{ fontSize: 72, textShadow: "0 10px 20px rgba(0,0,0,0.1)" }}>{isActive ? "🟢" : "🔴"}</div>
+                  <FaCircle size={48} style={{ color: isActive ? "var(--success)" : "var(--danger)" }} />
                   <h2 style={{ margin: "12px 0 6px", color: "var(--text-primary)" }}>{isActive ? "You are ONLINE" : "You are OFFLINE"}</h2>
                   <p style={{ color: "var(--text-secondary)", margin: "0 0 6px 0", fontSize: "14px" }}>
                     {isActive ? "Customers can see and book your services right now." : "You are currently hidden from customer search results."}
                   </p>
-                  {isActive && <p style={{ fontSize: "var(--fs-xs, 12px)", color: "#059669", fontWeight: 600 }}>✅ Showing up in Home, Search & Nearby Results</p>}
+                  {isActive && <p style={{ fontSize: "var(--fs-xs, 12px)", color: "#059669", fontWeight: 600 }}>Showing up in Home, Search & Nearby Results</p>}
                 </div>
                 <button 
                   onClick={async () => {
@@ -787,7 +800,7 @@ function WorkerDashboard() {
                     backgroundColor: isActive ? "var(--danger)" : "var(--primary)", color: "white", transition: "all 0.2s"
                   }}
                 >
-                  {isActive ? "🔴 Set Myself Inactive" : "🟢 Set Myself Active"}
+                  {isActive ? "Set Myself Inactive" : "Set Myself Active"}
                 </button>
               </div>
             </div>
@@ -821,7 +834,7 @@ function WorkerDashboard() {
                           <tr key={b._id} style={{ borderBottom: "1px solid var(--border-color)", fontSize: 14 }}>
                             <td style={{ padding: "14px 8px", fontWeight: 700 }}>{b.customer_name || "Verified Customer"}</td>
                             <td style={{ padding: "14px 8px" }}>{b.service}</td>
-                            <td style={{ padding: "14px 8px" }}>📅 {b.date}<br />🕐 {b.time}</td>
+                            <td style={{ padding: "14px 8px" }}>{b.date}<br />{b.time}</td>
                             <td style={{ padding: "14px 8px" }}>{b.address}</td>
                             <td style={{ padding: "14px 8px", fontWeight: 700, color: "var(--primary)" }}>₹{b.price}</td>
                             <td style={{ padding: "14px 8px" }}>
@@ -849,7 +862,7 @@ function WorkerDashboard() {
                                     boxShadow: "0 2px 8px rgba(239,68,68,0.2)"
                                   }}
                                 >
-                                  🚨 SOS
+                                  SOS
                                 </button>
                               )}
                             </td>
@@ -866,7 +879,7 @@ function WorkerDashboard() {
           {/* NOTIFICATIONS TAB */}
           {activeTab === "notifications" && (
             <div className="fade-in">
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--fs-xl, 24px)" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "24px" }}>
                 <h2 style={{ margin: 0, fontWeight: 800, color: "var(--text-primary)" }}>Real-time Alerts Feed</h2>
                 {unreadCount > 0 && (
                   <button onClick={handleMarkNotificationsRead} className="btn-secondary" style={{ padding: "6px 12px", fontSize: "13px" }}>Mark all as read</button>
@@ -874,7 +887,7 @@ function WorkerDashboard() {
               </div>
               {notifications.length === 0 ? (
                 <div style={{ textAlign: "center", color: "var(--text-secondary)", padding: "64px 0" }}>
-                  <div style={{ fontSize: 56 }}>🔔</div>
+                  <FaBell size={42} style={{ color: "var(--text-muted)" }} />
                   <h3 style={{ margin: "16px 0 4px" }}>All caught up!</h3>
                   <p style={{ margin: 0 }}>No new alerts or bookings at the moment.</p>
                 </div>
@@ -895,7 +908,7 @@ function WorkerDashboard() {
 
                       {n.type === "booking" && (
                         <div style={{ borderTop: "1px solid var(--border-color)", paddingTop: 16, marginTop: 12 }}>
-                          <div style={{ marginBottom: "var(--fs-xs, 12px)" }}>
+                          <div style={{ marginBottom: "12px" }}>
                             <a 
                               href={`https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(n.workerAddr)}&destination=${encodeURIComponent(n.customerAddr)}`} 
                               target="_blank" 
@@ -913,7 +926,7 @@ function WorkerDashboard() {
                                 fontSize: "13px"
                               }}
                             >
-                              📍 View Route on Google Maps
+                              View Route on Google Maps
                             </a>
                           </div>
                           <div style={{ display: "flex", gap: 12 }}>
@@ -921,11 +934,11 @@ function WorkerDashboard() {
                               <>
                                 <button onClick={() => handleAcceptOrder(n.bookingId)}
                                   style={{ padding: "10px 20px", backgroundColor: "var(--success)", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                                  Accept Order ✅
+                                  Accept Order
                                 </button>
                                 <button onClick={() => setActiveRejectBooking({ id: n.bookingId })}
                                   style={{ padding: "10px 20px", backgroundColor: "#f43f5e", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                                  Reject Request ❌
+                                  Reject Request
                                 </button>
                               </>
                             )}
@@ -942,7 +955,7 @@ function WorkerDashboard() {
                                 ) : (
                                   <button onClick={() => handleStatusChange(n.bookingId, "On the Way")}
                                     style={{ padding: "10px 20px", backgroundColor: "var(--primary)", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                                    Mark as 'On the Way' 🛵
+                                    Mark as 'On the Way'
                                   </button>
                                 );
                               })()
@@ -950,15 +963,15 @@ function WorkerDashboard() {
 
                             {n.bookingStatus === "On the Way" && (
                               <button onClick={() => handleStatusChange(n.bookingId, "Started")}
-                                style={{ padding: "10px 20px", backgroundColor: "var(--warning)", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                                Mark as 'Started Job' 🛠️
+                                style={{ padding: "10px 20px", backgroundColor: "var(--accent)", color: "#1c1917", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer", display: "inline-flex", gap: 6, alignItems: "center" }}>
+                                Mark as 'Started Job'
                               </button>
                             )}
 
                             {n.bookingStatus === "Started" && (
                               <button onClick={() => handleStatusChange(n.bookingId, "Completed")}
                                 style={{ padding: "10px 20px", backgroundColor: "var(--success)", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer", display: "inline-flex", gap: 6, alignItems: "center" }}>
-                                Mark as 'Completed' ✨
+                                Mark as 'Completed'
                               </button>
                             )}
 
@@ -1005,13 +1018,13 @@ function WorkerDashboard() {
                               onMouseEnter={(e) => e.currentTarget.style.backgroundColor = "#bae6fd"}
                               onMouseLeave={(e) => e.currentTarget.style.backgroundColor = "#e0f2fe"}
                               >
-                                💬 Chat with Customer
+                                <FaCommentDots size={13} style={{ marginRight: 5, verticalAlign: "-2px" }} /> Chat with Customer
                               </button>
                             )}
 
                             <button onClick={() => setOpenMapId(openMapId === n.id ? null : n.id)}
                               style={{ padding: "10px 20px", backgroundColor: "var(--primary)", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer", marginLeft: "auto" }}>
-                              {openMapId === n.id ? "Hide Map Route 🗺️" : "Show Route to Customer 🗺️"}
+                              {openMapId === n.id ? "Hide Map Route" : "Show Route to Customer"}
                             </button>
 
                             {["Accepted", "On the Way", "Started"].includes(n.bookingStatus) && (
@@ -1025,7 +1038,7 @@ function WorkerDashboard() {
                                   color: "white", 
                                   border: "none", 
                                   borderRadius: 8, 
-                                  fontWeight: 850, 
+                                  fontWeight: 800, 
                                   cursor: "pointer",
                                   display: "inline-flex",
                                   alignItems: "center",
@@ -1070,22 +1083,22 @@ function WorkerDashboard() {
               
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 24, marginBottom: 36 }}>
                 <div className="premium-card" style={{ borderTop: "6px solid #16a34a", textAlign: "center", padding: "28px 20px", boxShadow: "0 10px 20px rgba(22,163,74,0.05)" }}>
-                  <div style={{ fontSize: 11, color: "var(--success)", fontWeight: 850, textTransform: "uppercase", letterSpacing: "0.8px" }}>✓ Released Balance</div>
-                  <div style={{ fontSize: 40, fontWeight: 900, color: "var(--success)", marginTop: 10 }}>₹{releasedEarnings}</div>
-                  <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6, fontWeight: 600 }}>Funds disemburdened to account</div>
+                  <div style={{ fontSize: 11, color: "var(--success)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.8px" }}>✓ Released Balance</div>
+                  <div style={{ fontSize: 40, fontWeight: 900, color: "var(--success)", marginTop: 10 }}>₹{Math.round(releasedEarnings).toLocaleString("en-IN")}</div>
+                  <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6, fontWeight: 600 }}>Released to your bank / wallet</div>
                 </div>
                 <div className="premium-card" style={{ borderTop: "6px solid #ea580c", textAlign: "center", padding: "28px 20px", boxShadow: "0 10px 20px rgba(234,88,12,0.05)" }}>
-                  <div style={{ fontSize: 11, color: "#ea580c", fontWeight: 850, textTransform: "uppercase", letterSpacing: "0.8px" }}>🔒 Held In Escrow</div>
-                  <div style={{ fontSize: 40, fontWeight: 900, color: "#ea580c", marginTop: 10 }}>₹{pendingEscrow}</div>
+                  <div style={{ fontSize: 11, color: "#ea580c", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.8px" }}>🔒 Held In Escrow</div>
+                  <div style={{ fontSize: 40, fontWeight: 900, color: "#ea580c", marginTop: 10 }}>₹{Math.round(pendingEscrow).toLocaleString("en-IN")}</div>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6, fontWeight: 600 }}>Awaiting admin disbursement</div>
                 </div>
                 <div className="premium-card" style={{ borderTop: "6px solid var(--primary)", textAlign: "center", padding: "28px 20px", boxShadow: "0 10px 20px rgba(66,86,100,0.05)" }}>
-                  <div style={{ fontSize: 11, color: "var(--primary)", fontWeight: 850, textTransform: "uppercase", letterSpacing: "0.8px" }}>⏳ Projected Intake</div>
-                  <div style={{ fontSize: 40, fontWeight: 900, color: "var(--primary)", marginTop: 10 }}>₹{upcomingProjected}</div>
+                  <div style={{ fontSize: 11, color: "var(--primary)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.8px" }}>⏳ Projected Intake</div>
+                  <div style={{ fontSize: 40, fontWeight: 900, color: "var(--primary)", marginTop: 10 }}>₹{Math.round(upcomingProjected).toLocaleString("en-IN")}</div>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6, fontWeight: 600 }}>Active outstanding workflows</div>
                 </div>
                 <div className="premium-card" style={{ borderTop: "6px solid var(--text-secondary)", textAlign: "center", padding: "28px 20px" }}>
-                  <div style={{ fontSize: 11, color: "var(--text-secondary)", fontWeight: 850, textTransform: "uppercase", letterSpacing: "0.8px" }}>📊 Total Services</div>
+                  <div style={{ fontSize: 11, color: "var(--text-secondary)", fontWeight: 800, textTransform: "uppercase", letterSpacing: "0.8px" }}>📊 Total Services</div>
                   <div style={{ fontSize: 40, fontWeight: 900, color: "var(--text-main)", marginTop: 10 }}>{activeValidBookings.length}</div>
                   <div style={{ fontSize: 12, color: "var(--text-secondary)", marginTop: 6, fontWeight: 600 }}>Aggregate service count</div>
                 </div>
@@ -1093,7 +1106,7 @@ function WorkerDashboard() {
 
               <div className="premium-card">
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20, borderBottom: "1.5px solid var(--border-color)", paddingBottom: 14 }}>
-                  <h3 style={{ margin: 0, fontWeight: 800, color: "var(--text-primary)" }}>Transactional Payments Matrix</h3>
+                  <h3 style={{ margin: 0, fontWeight: 800, color: "var(--text-primary)" }}>Payments & Payout History</h3>
                   <span style={{ fontSize: 12, color: "var(--text-secondary)", fontWeight: 700 }}>Automatic physical ledger sync</span>
                 </div>
                 {activeValidBookings.length === 0 ? (
@@ -1114,13 +1127,13 @@ function WorkerDashboard() {
                             fontSize: 10, 
                             padding: "4px 10px", 
                             borderRadius: 20, 
-                            fontWeight: 850, 
+                            fontWeight: 800, 
                             textTransform: "uppercase",
                             letterSpacing: "0.5px",
                             backgroundColor: b.status === "Paid Out" ? "var(--success-light)" : b.status === "Completed" ? "var(--warning-light)" : "var(--primary-light)",
                             color: b.status === "Paid Out" ? "var(--success)" : b.status === "Completed" ? "var(--warning)" : "var(--text-secondary)"
                           }}>
-                            {b.status === "Paid Out" ? "✓ Paid Out" : b.status === "Completed" ? "🔒 Locked Escrow" : "⌛ Pipeline"}
+                            {b.status === "Paid Out" ? <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><FaCheckCircle size={11} /> Paid Out</span> : b.status === "Completed" ? <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><FaLock size={11} /> Locked Escrow</span> : <span style={{ display: "inline-flex", alignItems: "center", gap: 4 }}><FaClock size={11} /> Pipeline</span>}
                           </span>
                         </div>
                       </div>
@@ -1160,7 +1173,7 @@ function WorkerDashboard() {
                     </div>
                   ))}
                   {!editMode ? (
-                    <button onClick={() => { setEditProfile({ ...profile }); setEditModeState(true); }} style={{ width: "100%", marginTop: 18, padding: "var(--fs-xs, 12px)", backgroundColor: "var(--primary)", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer" }}>
+                    <button onClick={() => { setEditProfile({ ...profile }); setEditModeState(true); }} style={{ width: "100%", marginTop: 18, padding: "12px", backgroundColor: "var(--primary)", color: "white", border: "none", borderRadius: 8, fontWeight: 700, cursor: "pointer" }}>
                       ✏️ Edit Profile
                     </button>
                   ) : (
@@ -1208,7 +1221,7 @@ function WorkerDashboard() {
                   ) : (
                     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                       {complaints.map(c => (
-                        <div key={c.id} style={{ border: "1px solid #fee2e2", borderRadius: 10, padding: 16, backgroundColor: "#fff5f5" }}>
+                        <div key={c.id} style={{ border: "1px solid #fee2e2", borderRadius: 10, padding: 16, backgroundColor: "var(--danger-light)" }}>
                           <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 8 }}>
                             <strong style={{ color: "var(--danger)" }}>Complaint #{c.id}</strong>
                             <span style={{ fontSize: 12, padding: "3px 8px", borderRadius: 20, backgroundColor: c.adminVerdict === "Valid" ? "#ffebee" : c.adminVerdict === "Pending" ? "#fff3e0" : "var(--primary-light)", color: c.adminVerdict === "Valid" ? "#c62828" : c.adminVerdict === "Pending" ? "#e65100" : "var(--primary-dark)", fontWeight: 700 }}>
@@ -1239,7 +1252,7 @@ function WorkerDashboard() {
 
           {/* REVIEWS & FEEDBACK TAB */}
           {activeTab === "reviews" && (
-            <div className="fade-in" style={{ maxWidth: 800, margin: "0 auto" }}>
+            <div className="fade-in" style={{ maxWidth: "860px", width: "100%", margin: "0 auto" }}>
               <h2 style={{ margin: "0 0 24px", fontWeight: 800, color: "var(--text-primary)" }}>⭐ Customer Reviews & Feedback</h2>
               
               <div className="responsive-grid-2" style={{ display: "grid", gridTemplateColumns: "1fr 2fr", gap: 24, marginBottom: 28 }}>
@@ -1260,26 +1273,26 @@ function WorkerDashboard() {
                   <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                     {parseFloat(finalRating) >= 4.5 && (
                       <span style={{ backgroundColor: "#ecfdf5", color: "#047857", padding: "6px 12px", borderRadius: 20, fontSize: 12, fontWeight: 700, border: "1px solid #a7f3d0" }}>
-                        🏆 Top Performer
+                        <FaTrophy size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} /> Top Performer
                       </span>
                     )}
                     {workerReviews.filter(r => r.rating === 5).length > 0 && (
                       <span style={{ backgroundColor: "var(--warning-light)", color: "var(--warning)", padding: "6px 12px", borderRadius: 20, fontSize: 12, fontWeight: 700, border: "1px solid #fde68a" }}>
-                        ✨ 5-Star Expert ({workerReviews.filter(r => r.rating === 5).length})
+                        <FaAward size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} /> 5-Star Expert ({workerReviews.filter(r => r.rating === 5).length})
                       </span>
                     )}
                     {workerReviews.some(r => r.comment && r.comment.toLowerCase().includes("punctual")) && (
                       <span style={{ backgroundColor: "#eff6ff", color: "#1d4ed8", padding: "6px 12px", borderRadius: 20, fontSize: 12, fontWeight: 700, border: "1px solid #bfdbfe" }}>
-                        ⏱️ Highly Punctual
+                        <FaClock size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} /> Highly Punctual
                       </span>
                     )}
                     {workerReviews.some(r => r.comment && r.comment.toLowerCase().includes("clean")) && (
                       <span style={{ backgroundColor: "#f5f3ff", color: "#6d28d9", padding: "6px 12px", borderRadius: 20, fontSize: 12, fontWeight: 700, border: "1px solid #ddd6fe" }}>
-                        🧹 Extremely Neat
+                        <FaBroom size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} /> Extremely Neat
                       </span>
                     )}
-                    <span style={{ backgroundColor: "var(--bg-card-hover)", color: "var(--text-secondary)", padding: "6px 12px", borderRadius: 20, fontSize: 12, fontWeight: 700, border: "1px solid #cbd5e1" }}>
-                      💬 {workerReviews.filter(r => r.reply).length} Replies Sent
+                    <span style={{ backgroundColor: "var(--bg-card-hover)", color: "var(--text-secondary)", padding: "6px 12px", borderRadius: 20, fontSize: 12, fontWeight: 700, border: "1px solid var(--border-strong)" }}>
+                      <FaCommentDots size={12} style={{ marginRight: 4, verticalAlign: "-1px" }} /> {workerReviews.filter(r => r.reply).length} Replies Sent
                     </span>
                   </div>
                 </div>
@@ -1374,7 +1387,7 @@ function WorkerDashboard() {
                                   try {
                                     const resp = await fetch(`/api/reviews/${rid}/reply`, {
                                       method: "POST",
-                                      headers: { "Content-Type": "application/json" },
+                                      headers: getAuthHeaders(),
                                       body: JSON.stringify({ reply: text })
                                     });
                                     if (resp.ok) {
@@ -1408,7 +1421,7 @@ function WorkerDashboard() {
 
           {/* SECURITY LOGS TAB */}
           {activeTab === "security-logs" && (
-            <div className="fade-in" style={{ maxWidth: 800, margin: "0 auto" }}>
+            <div className="fade-in" style={{ maxWidth: "860px", width: "100%", margin: "0 auto" }}>
               <h2 style={{ margin: "0 0 24px", fontWeight: 800, color: "var(--text-primary)" }}>My Security Dashboard</h2>
               <SecurityLogs userId={sessionStorage.getItem("userId")} />
             </div>
@@ -1416,7 +1429,7 @@ function WorkerDashboard() {
 
           {/* SOS EMERGENCY TAB */}
           {activeTab === "sos" && (
-            <div className="fade-in" style={{ maxWidth: 800, margin: "0 auto" }}>
+            <div className="fade-in" style={{ maxWidth: "860px", width: "100%", margin: "0 auto" }}>
               <style>{`
                 @keyframes pulse-sos {
                   0% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.8); transform: scale(1); }
@@ -1432,7 +1445,7 @@ function WorkerDashboard() {
 
               <div style={{ display: "flex", alignItems: "center", gap: 16, marginBottom: 28 }}>
                 <span style={{ fontSize: 36 }}>🚨</span>
-                <h2 style={{ margin: 0, fontWeight: 850, color: "var(--danger)", fontSize: 28 }}>Emergency & Worker Safety Center</h2>
+                <h2 style={{ margin: 0, fontWeight: 800, color: "var(--danger)", fontSize: 28 }}>Emergency & Worker Safety Center</h2>
               </div>
 
               {(!sosActive && !(isActive && bookings.some(b => ["Accepted", "On the Way", "Started"].includes(b.status)))) ? (
@@ -1447,7 +1460,7 @@ function WorkerDashboard() {
                   <div style={{ fontSize: 72, marginBottom: 20 }}>🔒</div>
                   <h3 style={{ margin: "0 0 12px", fontSize: 22, fontWeight: 900, color: "var(--text-primary)" }}>SOS EMERGENCY CONSOLE LOCKED</h3>
                   <p style={{ color: "var(--text-secondary)", fontSize: 15, maxWidth: 560, margin: "0 auto 24px", lineHeight: 1.6, fontWeight: 600 }}>
-                    To ensure resource protection and prevent accidental mobilize alerts, the dispatcher emergency console remains dormant during offline periods.
+                    To ensure resource protection and prevent accidental SOS triggers, the dispatcher emergency console remains dormant during offline periods.
                   </p>
                   <div style={{ 
                     display: "inline-block", 
@@ -1480,10 +1493,10 @@ function WorkerDashboard() {
 
                   {adminResolvedAlert && (
                     <div className="fade-in" style={{ 
-                      backgroundColor: "#fff7ed", 
+                      backgroundColor: "var(--warning-light)", 
                       border: "3px solid #ea580c", 
                       borderRadius: 16, 
-                      padding: "var(--fs-xl, 24px)", 
+                      padding: "24px", 
                       margin: "24px auto", 
                       maxWidth: 640, 
                       textAlign: "center",
@@ -1513,13 +1526,13 @@ function WorkerDashboard() {
                             try {
                               await fetch(`/api/notifications/${activeSosNotificationId}`, {
                                 method: "PATCH",
-                                headers: { "Content-Type": "application/json" },
+                                headers: getAuthHeaders(),
                                 body: JSON.stringify({ 
                                   is_read: false,
                                   title: `🔥 CRITICAL RE-ALERT: ${profile.name} STILL UNRESOLVED!`,
                                   message: `🚨 EMERGENCY RE-ESCALATED BY FIELD AGENT!\n\n` +
                                            `Worker explicitly REJECTED the administration resolution status.\n` +
-                                           `Worker asserts they are STILL IN PHYSICAL INCONVENIENCE / DANGER at ${new Date().toLocaleString()}.\n` +
+                                           `Worker asserts they are STILL IN DANGER? RE-ALERT ADMIN at ${new Date().toLocaleString()}.\n` +
                                            `Send emergency responders immediately.`
                                 })
                               });
@@ -1555,7 +1568,7 @@ function WorkerDashboard() {
                           if (activeSosNotificationId) {
                             await fetch(`/api/notifications/${activeSosNotificationId}`, {
                               method: "PATCH",
-                              headers: { "Content-Type": "application/json" },
+                              headers: getAuthHeaders(),
                               body: JSON.stringify({ 
                                 is_read: true,
                                 title: `🟢 STAND-DOWN: ${profile.name} is Safe`,
@@ -1605,7 +1618,7 @@ function WorkerDashboard() {
                         width: 190,
                         height: 190,
                         borderRadius: "50%",
-                        backgroundcolor: "var(--danger)",
+                        backgroundColor: "var(--danger)",
                         color: "white",
                         border: "none",
                         fontSize: 32,
@@ -1647,7 +1660,7 @@ function WorkerDashboard() {
                     ].map(([name, num, icon]) => (
                       <div key={name} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", paddingBottom: 12, borderBottom: "1px solid var(--border-color)" }}>
                         <span style={{ fontSize: 14, fontWeight: 600, color: "var(--text-secondary)" }}>{icon} {name}</span>
-                        <a href={`tel:${num}`} style={{ fontWeight: 800, color: "var(--danger)", fontSize: 14, textDecoration: "none", backgroundColor: "#fff5f5", padding: "6px 14px", borderRadius: 8, border: "1px solid #fee2e2" }}>
+                        <a href={`tel:${num}`} style={{ fontWeight: 800, color: "var(--danger)", fontSize: 14, textDecoration: "none", backgroundColor: "var(--danger-light)", padding: "6px 14px", borderRadius: 8, border: "1px solid #fee2e2" }}>
                           {num}
                         </a>
                       </div>
@@ -1676,7 +1689,9 @@ function WorkerDashboard() {
       </div>
 
       {/* 🚨 FLOATING SOS IN-APP PANIC TRIGGER */}
-      <div
+      <button
+        type="button"
+        aria-label="Trigger SOS Emergency Alert"
         onClick={() => {
           setActiveTab("sos");
           handleTriggerSOS();
@@ -1702,8 +1717,8 @@ function WorkerDashboard() {
           animation: "pulse-sos-btn-worker 1.5s infinite"
         }}
       >
-        🆘
-      </div>
+        <span style={{ fontSize: "13px", fontWeight: 900, letterSpacing: "0.06em" }}>SOS</span>
+      </button>
 
       <style>{`
         @keyframes pulse-sos-btn-worker {
@@ -1740,7 +1755,7 @@ function WorkerDashboard() {
               <select 
                 value={rejectReason} 
                 onChange={(e) => setRejectReason(e.target.value)}
-                style={{ width: "100%", padding: "10px", borderRadius: "10px", border: "1px solid #cbd5e1" }}
+                style={{ width: "100%", padding: "10px", borderRadius: "10px", border: "1px solid var(--border-strong)" }}
               >
                 <option value="Schedule Conflict">📅 Scheduler Conflict</option>
                 <option value="Outside Service Area">🗺️ Outside Service Area</option>
@@ -1750,13 +1765,13 @@ function WorkerDashboard() {
               </select>
             </div>
 
-            <div style={{ display: "flex", gap: "var(--fs-xs, 12px)" }}>
+            <div style={{ display: "flex", gap: "12px" }}>
               <button
                 disabled={submittingReject}
                 onClick={handleConfirmReject}
                 style={{
-                  flex: 1, backgroundcolor: "var(--danger)", color: "white", border: "none",
-                  padding: "var(--fs-xs, 12px)", borderRadius: "10px", fontWeight: "bold",
+                  flex: 1, backgroundColor: "var(--danger)", color: "white", border: "none",
+                  padding: "12px", borderRadius: "10px", fontWeight: "bold",
                   cursor: "pointer", fontSize: "14px"
                 }}
               >
@@ -1767,7 +1782,7 @@ function WorkerDashboard() {
                 onClick={() => setActiveRejectBooking(null)}
                 style={{
                   flex: 1, backgroundColor: "#e2e8f0", color: "var(--text-secondary)", border: "none",
-                  padding: "var(--fs-xs, 12px)", borderRadius: "10px", fontWeight: "bold",
+                  padding: "12px", borderRadius: "10px", fontWeight: "bold",
                   cursor: "pointer", fontSize: "14px"
                 }}
               >
@@ -1851,7 +1866,7 @@ function WorkerDashboard() {
                   <button
                     onClick={handleStartCall}
                     style={{
-                      backgroundcolor: "var(--success)",
+                      backgroundColor: "var(--success)",
                       color: "white",
                       border: "none",
                       padding: "6px 12px",
@@ -1894,7 +1909,7 @@ function WorkerDashboard() {
               overflowY: "auto",
               display: "flex",
               flexDirection: "column",
-              gap: "var(--fs-xs, 12px)"
+              gap: "12px"
             }}>
               {chatMessages.length === 0 ? (
                 <div style={{
@@ -1983,7 +1998,7 @@ function WorkerDashboard() {
               onSubmit={handleSendMessage}
               style={{
                 padding: "14px 20px",
-                borderTop: chatTheme === 'light' ? "1px solid #cbd5e1" : "1px solid #1f2937",
+                borderTop: chatTheme === 'light' ? "1px solid var(--border-strong)" : "1px solid #1f2937",
                 backgroundColor: chatTheme === 'light' ? "white" : "#111827",
                 display: "flex",
                 gap: "10px"
@@ -1996,9 +2011,9 @@ function WorkerDashboard() {
                 placeholder="Type your message here..."
                 style={{
                   flex: 1,
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
-                  border: chatTheme === 'light' ? "1px solid #cbd5e1" : "1px solid #374151",
+                  border: chatTheme === 'light' ? "1px solid var(--border-strong)" : "1px solid #374151",
                   backgroundColor: chatTheme === 'light' ? "white" : "#0b0f19",
                   color: chatTheme === 'light' ? "#1f2937" : "#f9fafb",
                   fontSize: "14px",

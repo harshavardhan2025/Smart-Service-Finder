@@ -1,20 +1,30 @@
 import { useState, useEffect } from "react";
 import { FaShieldAlt, FaKey, FaSignOutAlt, FaExclamationTriangle, FaMapMarkerAlt, FaLaptop } from "react-icons/fa";
+import { getAuthHeaders, formatSafeDateTime } from "../utils/common";
 
 function SecurityLogs({ userId = "admin", limit = 0 }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [authStopped, setAuthStopped] = useState(false);
 
   const fetchLogs = async () => {
+    if (authStopped) return;
     setLoading(true);
     try {
-      const url = userId === "admin" ? "/api/security/logs" : `/api/security/logs/${userId}`;
-      const res = await fetch(url);
+      const url = userId === "admin" ? "/api/security/logs" : `/api/security/logs/${encodeURIComponent(userId)}`;
+      const res = await fetch(url, { headers: getAuthHeaders() });
+      if (res.status === 401 || res.status === 403) {
+        setAuthStopped(true);
+        setLogs([]);
+        return;
+      }
       if (res.ok) {
         const data = await res.json();
-        setLogs(limit > 0 ? data.slice(0, limit) : data);
+        if (Array.isArray(data)) {
+          setLogs(limit > 0 ? data.slice(0, limit) : data);
+        }
       }
-    } catch(e) {
+    } catch (e) {
       console.error("Failed to query security logs audit ledger", e);
     } finally {
       setLoading(false);
@@ -22,6 +32,7 @@ function SecurityLogs({ userId = "admin", limit = 0 }) {
   };
 
   useEffect(() => {
+    setAuthStopped(false);
     fetchLogs();
     const interval = setInterval(fetchLogs, 15000); // Reload every 15s
     return () => clearInterval(interval);
@@ -69,10 +80,10 @@ function SecurityLogs({ userId = "admin", limit = 0 }) {
       backdropFilter: "blur(12px)",
       border: "1px solid var(--border-color)",
       borderRadius: "20px",
-      padding: "var(--fs-xl, 24px)",
+      padding: "24px",
       boxShadow: "var(--card-shadow)"
     }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", borderBottom: "1.5px solid var(--border-color)", paddingBottom: "var(--fs-xs, 12px)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", borderBottom: "1.5px solid var(--border-color)", paddingBottom: "12px" }}>
         <h3 style={{ margin: 0, fontSize: "17px", fontWeight: 800, color: "var(--text-primary)", display: "flex", alignItems: "center", gap: "8px" }}>
           <FaShieldAlt style={{ color: "var(--primary)" }} /> Security & Access Logs Timeline
         </h3>
@@ -98,7 +109,7 @@ function SecurityLogs({ userId = "admin", limit = 0 }) {
 
       {loading && logs.length === 0 ? (
         <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-secondary)" }}>
-          <em>🧠 Pulse audit indexing...</em>
+          <em>Audit indexing...</em>
         </div>
       ) : logs.length === 0 ? (
         <div style={{ padding: "40px 0", textAlign: "center", color: "var(--text-secondary)" }}>
@@ -156,7 +167,7 @@ function SecurityLogs({ userId = "admin", limit = 0 }) {
                     </div>
                   </td>
                   <td style={{ padding: "12px 8px", color: "var(--text-secondary)", fontWeight: 500 }}>
-                    {new Date(log.timestamp).toLocaleString()}
+                    {formatSafeDateTime(log.timestamp)}
                   </td>
                 </tr>
               ))}

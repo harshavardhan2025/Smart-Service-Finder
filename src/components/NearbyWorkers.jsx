@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { filterWorkersClientSide } from "../utils/workerService";
-import { FaTools, FaHandPointRight, FaSearch, FaBuilding, FaMapMarkerAlt, FaStar, FaMap } from "react-icons/fa";
+import { FaTools, FaHandPointRight, FaSearch, FaBuilding, FaMapMarkerAlt, FaStar, FaMap, FaSpa } from "react-icons/fa";
+import { ServiceIcon } from "./OfficialIcon";
 
 const SERVICES = [
   { id: "carpentry", name: "Carpentry", icon: "🪚" },
@@ -351,7 +352,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
         onMouseUp={() => handleResumeAutoScroll(600)}
         style={{
           display: "flex",
-          gap: "var(--fs-xs, 12px)",
+          gap: "12px",
           overflowX: "auto",
           width: "100%",
           padding: "6px 0 14px",
@@ -384,7 +385,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                 transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
               }}
             >
-              <div style={{ fontSize: "28px", marginBottom: "6px", filter: isSelected ? "drop-shadow(0 4px 6px var(--primary-glow))" : "none" }}>{service.icon}</div>
+              <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "44px", height: "44px", borderRadius: "12px", background: isSelected ? "var(--primary)" : "var(--bg-subtle)", color: isSelected ? "#ffffff" : "var(--primary)", margin: "0 auto 8px" }}><ServiceIcon id={service.id} name={service.name} size={20} /></div>
               <div style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 700, color: isSelected ? "var(--primary-dark)" : "var(--text-main)", whiteSpace: "normal" }}>
                 {service.name}
               </div>
@@ -401,16 +402,16 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
             borderRadius: "20px",
             padding: "20px",
             border: "1.5px solid #e2e8f0",
-            marginBottom: "var(--fs-xl, 24px)",
+            marginBottom: "24px",
             animation: "fadeIn 0.2s ease-out"
           }}
         >
           <h3 style={{ fontSize: "15px", fontWeight: 700, color: "var(--text-secondary)", margin: "0 0 16px 0" }}>
-            💅 Select Gender Category
+            <FaSpa size={14} style={{ color: "var(--primary)", verticalAlign: "-2px", marginRight: "6px" }} /> Select Gender Category
           </h3>
           
           {/* Gender Selection Row */}
-          <div style={{ display: "flex", gap: "var(--fs-xs, 12px)", marginBottom: "20px" }}>
+          <div style={{ display: "flex", gap: "12px", marginBottom: "20px" }}>
             {selectedService.genders.map((gender) => {
               const isGenderSelected = selectedGender === gender.id;
               return (
@@ -424,7 +425,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                     justifyContent: "center",
                     gap: "8px",
                     padding: "14px",
-                    borderRadius: "var(--fs-xs, 12px)",
+                    borderRadius: "12px",
                     border: isGenderSelected ? "2.5px solid var(--primary)" : "1.5px solid var(--border-color)",
                     backgroundColor: isGenderSelected ? "var(--primary-light)" : "var(--bg-card)",
                     color: isGenderSelected ? "var(--primary-dark)" : "var(--text-secondary)",
@@ -435,7 +436,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                     transition: "all 0.15s ease"
                   }}
                 >
-                  <span style={{ fontSize: "20px" }}>{gender.icon}</span>
+                  <ServiceIcon id={gender.id} name={gender.name} size={18} />
                   {gender.name} Services
                 </button>
               );
@@ -452,7 +453,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                 style={{
                   display: "grid",
                   gridTemplateColumns: "repeat(auto-fill, minmax(140px, 1fr))",
-                  gap: "var(--fs-xs, 12px)"
+                  gap: "12px"
                 }}
               >
                 {currentGenderData.subServices.map((sub) => {
@@ -464,7 +465,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                       style={{
                         backgroundColor: isBeautySubActive ? "var(--primary-light)" : "var(--bg-card)",
                         border: isBeautySubActive ? "2.5px solid var(--primary)" : "1.5px solid var(--border-color)",
-                        borderRadius: "var(--fs-xs, 12px)",
+                        borderRadius: "12px",
                         padding: "12px 8px",
                         textAlign: "center",
                         cursor: "pointer",
@@ -472,7 +473,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                         transition: "all 0.15s ease"
                       }}
                     >
-                      <div style={{ fontSize: "var(--fs-xl, 24px)", marginBottom: "6px" }}>{sub.icon}</div>
+                      <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "36px", height: "36px", borderRadius: "10px", background: isBeautySubActive ? "var(--primary)" : "var(--bg-subtle)", color: isBeautySubActive ? "#ffffff" : "var(--primary)", margin: "0 auto 6px" }}><ServiceIcon id={sub.id} name={sub.name} size={16} /></div>
                       <div style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 700, color: isBeautySubActive ? "var(--primary-dark)" : "var(--text-secondary)" }}>
                         {sub.name}
                       </div>
@@ -490,20 +491,20 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
         <div
           className="premium-card fade-in"
           style={{
-            marginBottom: "var(--fs-xl, 24px)"
+            marginBottom: "24px"
           }}
         >
           {/* Header & Internal Filtering/Search Bar */}
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "var(--fs-xs, 12px)", marginBottom: "16px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "12px", marginBottom: "16px" }}>
             <h3 style={{ fontSize: "15px", fontWeight: 700, color: "var(--text-primary)", margin: 0 }}>
-              {selectedService.icon} {selectedService.name} Sub-Services
+              <ServiceIcon id={selectedService.id} name={selectedService.name} size={15} style={{ color: "var(--primary)", verticalAlign: "-2px", marginRight: "6px" }} /> {selectedService.name} Sub-Services
             </h3>
             
             {/* Inner Subservice Search Box */}
             {selectedService.subServices.length > 4 && (
               <input
                 type="text"
-                placeholder={`🔍 Filter ${selectedService.name} services...`}
+                placeholder={`Filter ${selectedService.name} services...`}
                 value={subServiceQuery}
                 onChange={(e) => setSubServiceQuery(e.target.value)}
                 style={{
@@ -525,7 +526,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
             style={{
               display: "grid",
               gridTemplateColumns: "repeat(auto-fill, minmax(130px, 1fr))",
-              gap: "var(--fs-xs, 12px)"
+              gap: "12px"
             }}
           >
             {filteredSubServicesList.length > 0 ? (
@@ -538,7 +539,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                     style={{
                       backgroundColor: isSubActive ? "var(--primary-light)" : "var(--bg-card)",
                       border: isSubActive ? "2.5px solid var(--primary)" : "1.5px solid var(--border-color)",
-                      borderRadius: "var(--fs-xs, 12px)",
+                      borderRadius: "12px",
                       padding: "16px 8px",
                       textAlign: "center",
                       cursor: "pointer",
@@ -547,7 +548,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                       userSelect: "none"
                     }}
                   >
-                    <div style={{ fontSize: "28px", marginBottom: "8px" }}>{sub.icon}</div>
+                    <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: "42px", height: "42px", borderRadius: "12px", background: isSubActive ? "var(--primary)" : "var(--bg-subtle)", color: isSubActive ? "#ffffff" : "var(--primary)", margin: "0 auto 8px" }}><ServiceIcon id={sub.id} name={sub.name} size={18} /></div>
                     <div style={{ fontSize: "var(--fs-xs, 12px)", fontWeight: 700, color: isSubActive ? "var(--primary-dark)" : "var(--text-secondary)" }}>
                       {sub.name}
                     </div>
@@ -567,29 +568,29 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
       <div
         style={{
           borderTop: "1.5px solid var(--border-color)",
-          paddingTop: "var(--fs-xl, 24px)",
-          marginTop: "var(--fs-xs, 12px)"
+          paddingTop: "24px",
+          marginTop: "12px"
         }}
       >
         {!activeServiceText ? (
-          <div className="premium-card" style={{ textAlign: "center", backgroundColor: "var(--bg-main)" }}>
-            <FaHandPointRight size={36} style={{ color: "var(--primary)", marginBottom: "var(--fs-xs, 12px)" }} />
-            <h4 style={{ fontSize: "18px", fontWeight: 800, color: "var(--text-primary)", margin: "0 0 4px 0" }}>
-              Ready to find a Professional?
-            </h4>
-            <p style={{ color: "var(--text-secondary)", fontSize: "14px", margin: 0 }}>
-              Tap on any service category above to view available experts.
-            </p>
+          <div className="premium-card" style={{ textAlign: "center", backgroundColor: "var(--bg-subtle)", border: "1.5px dashed var(--border-strong)", padding: "22px 24px", boxShadow: "none" }}>
+            <FaHandPointRight size={24} style={{ color: "var(--primary)", marginBottom: "8px" }} />
+            <h4 style={{ fontSize: "15.5px", fontWeight: 700, color: "var(--text-main)", margin: "0 0 4px 0" }}>
+              Select a category to see experts near you
+            </h4>
+            <p style={{ color: "var(--text-muted)", fontSize: "13.5px", margin: 0 }}>
+              Tap any service above to compare ratings, prices, and book instantly.
+            </p>
           </div>
         ) : (
           <div className="fade-in">
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
               <h3 style={{ fontSize: "20px", fontWeight: 800, color: "var(--text-primary)", margin: 0 }}>
-                {activeBeautySubService?.icon || activeSubService?.icon || selectedService.icon} Available {activeServiceText} Experts
+                <ServiceIcon id={activeBeautySubService?.id || activeSubService?.id || selectedService.id} name={activeServiceText} size={18} style={{ color: "var(--primary)", verticalAlign: "-3px", marginRight: "6px" }} /> Available {activeServiceText} Experts
               </h3>
               {searchedLocation && (
-                <span style={{ fontSize: "var(--fs-xs, 12px)", backgroundColor: "var(--bg-main)", padding: "4px 10px", borderRadius: "var(--fs-xs, 12px)", color: "var(--text-secondary)", fontWeight: 600 }}>
-                  📍 {searchedLocation.split(",")[0]}
+                <span style={{ fontSize: "var(--fs-xs, 12px)", backgroundColor: "var(--bg-main)", padding: "4px 10px", borderRadius: "12px", color: "var(--text-secondary)", fontWeight: 600 }}>
+                  <FaMapMarkerAlt size={11} style={{ color: "var(--primary)", verticalAlign: "-1px", marginRight: "4px" }} /> {searchedLocation.split(",")[0]}
                 </span>
               )}
             </div>
@@ -610,7 +611,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                 style={{
                   display: "grid",
                   gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))",
-                  gap: "var(--fs-xl, 24px)"
+                  gap: "24px"
                 }}
               >
                 {filteredWorkers.map((worker, index) => (
@@ -650,7 +651,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                               backgroundColor: "#eff6ff",
                               color: "#1d4ed8",
                               border: "1px solid #bfdbfe",
-                              borderRadius: "var(--fs-xs, 12px)",
+                              borderRadius: "12px",
                               padding: "2px 10px",
                               fontSize: "var(--fs-xs, 12px)",
                               fontWeight: 700,
@@ -659,7 +660,7 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                               gap: "4px"
                             }}
                           >
-                            <FaMap size={10} /> {worker.distanceKm < 0.5 ? "below 0.5 km" : `${worker.distanceKm} km away`}
+                            <FaMap size={10} /> {worker.distanceKm < 0.5 ? "< 0.5 km away" : `${worker.distanceKm} km away`}
                           </span>
                         </p>
                       ) : (
@@ -670,14 +671,14 @@ function NearbyWorkers({ searchedLocation, userCoords, excludeEmail = "" }) {
                       <p style={{ margin: "4px 0 4px 0", fontSize: "14px", color: "var(--warning)", fontWeight: "bold", display: "flex", alignItems: "center", gap: "4px" }}>
                         <FaStar size={12} style={{ color: "var(--warning)" }} /> {worker.rating}
                       </p>
-                      <span className="price-badge">₹{worker.price || (worker.service.includes("Carpentry") ? 399 : worker.service.includes("Plumbing") ? 299 : worker.service.includes("Doctors") ? 599 : 349)}</span>
+                      <span className="price-badge">₹{Number(worker.price || (String(worker.service || "").includes("Carpentry") ? 399 : String(worker.service || "").includes("Plumbing") ? 299 : String(worker.service || "").includes("Doctors") ? 599 : 349)).toLocaleString("en-IN")}</span>
                     </div>
 
                     <Link to="/worker" style={{ textDecoration: "none" }} onClick={() => localStorage.setItem("selected_worker", JSON.stringify(worker))}>
                       <button
                         style={{
                           width: "100%",
-                          background: "linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%)",
+                          background: "var(--primary)",
                           color: "white",
                           border: "none",
                           borderRadius: "10px",

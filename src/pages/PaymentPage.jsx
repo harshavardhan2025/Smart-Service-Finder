@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
+import { FaMobileAlt, FaCreditCard, FaUniversity, FaMoneyBillWave, FaCheckCircle } from "react-icons/fa";
 
 function PaymentPage() {
   const navigate = useNavigate();
@@ -15,47 +16,20 @@ function PaymentPage() {
   const currentUsr = sessionStorage.getItem("userName") || "Verified Client";
 
   const PAYMENT_OPTIONS = [
-    { id: "UPI", label: "Google Pay / PhonePe", icon: "📱", desc: "Pay directly via UPI ID" },
-    { id: "Card", label: "Credit / Debit Card", icon: "💳", desc: "Visa, Mastercard, RuPay" },
-    { id: "NetBanking", label: "Net Banking", icon: "🏦", desc: "Log into secure bank portals" },
-    { id: "Cash", label: "Cash Pay-in", icon: "💵", desc: "Offline collection points" }
+    { id: "UPI", label: "Google Pay / PhonePe", icon: <FaMobileAlt size={18} style={{ color: "var(--primary)" }} />, desc: "Pay directly via UPI ID" },
+    { id: "Card", label: "Credit / Debit Card", icon: <FaCreditCard size={18} style={{ color: "var(--primary)" }} />, desc: "Visa, Mastercard, RuPay" },
+    { id: "NetBanking", label: "Net Banking", icon: <FaUniversity size={18} style={{ color: "var(--primary)" }} />, desc: "Log into secure bank portals" },
+    { id: "Cash", label: "Cash Pay-in", icon: <FaMoneyBillWave size={18} style={{ color: "var(--primary)" }} />, desc: "Offline collection points" }
   ];
 
   const handleConfirmTopup = async () => {
-    const numericAmt = parseInt(amount);
+    const numericAmt = parseInt(amount, 10);
     setPayError("");
     if (isNaN(numericAmt) || numericAmt <= 0) {
-       setPayError("Please enter a valid amount greater than ₹0.");
-       return;
+      setPayError("Please enter a valid amount greater than ₹0.");
+      return;
     }
-
-    setProcessing(true);
-    
-    try {
-       await new Promise(resolve => setTimeout(resolve, 1800));
-
-       const resp = await fetch("/api/transactions", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-             customer: currentUsr,
-             worker: "Cloud Deposit Gateway",
-             service: "Direct Wallet Top-up",
-             amount: numericAmt,
-             status: "Added",
-             method: "Wallet Topup",
-             icon: method === "UPI" ? "📱" : method === "Card" ? "💳" : "💰"
-          })
-       });
-
-       if (!resp.ok) throw new Error("Gateway Rejection");
-
-       setPaySuccess(true);
-       setTimeout(() => navigate("/user-dashboard"), 2500);
-    } catch(e) {
-       setPayError("🛑 Payment failed. Please check your connection and try again.");
-       setProcessing(false);
-    }
+    setPayError("Online payment gateway verification is not enabled yet. Please contact Admin Support to credit your wallet balance securely.");
   };
 
   return (
@@ -72,19 +46,19 @@ function PaymentPage() {
          backgroundColor: "var(--bg-card)",
          width: "100%",
          maxWidth: "480px",
-         borderRadius: "var(--fs-xl, 24px)",
+         borderRadius: "24px",
          boxShadow: "0 25px 50px -12px rgba(0, 0, 0, 0.15)",
          overflow: "hidden"
       }}>
          {/* Heading Ribbon */}
          <div style={{ background: "linear-gradient(135deg, #1e293b, var(--text-main))", color: "white", padding: "30px 24px", textAlign: "center" }}>
-            <h2 style={{ margin: "0 0 4px 0", fontSize: "22px", fontWeight: 800 }}>💳 Add Money to Wallet</h2>
+            <h2 style={{ margin: "0 0 4px 0", fontSize: "22px", fontWeight: 800, display: "inline-flex", alignItems: "center", gap: "8px" }}><FaCreditCard size={18} /> Add Money to Wallet</h2>
             <p style={{ margin: 0, fontSize: "14px", opacity: 0.8 }}>Secure SSL encrypted payment</p>
          </div>
 
          {paySuccess && (
            <div className="inline-alert inline-alert-success" style={{ margin: "20px 24px 0", justifyContent: "center", fontWeight: 700 }}>
-             🎉 ₹{amount} added successfully! Redirecting to dashboard...
+             <FaCheckCircle size={15} style={{ marginRight: "6px" }} /> ₹{amount} added successfully! Redirecting to dashboard...
            </div>
          )}
          {payError && (
@@ -98,7 +72,7 @@ function PaymentPage() {
             <label style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", marginBottom: "8px", display: "block" }}>
                Load Amount
             </label>
-            <div style={{ position: "relative", marginBottom: "var(--fs-xl, 24px)" }}>
+            <div style={{ position: "relative", marginBottom: "24px" }}>
                <span style={{ position: "absolute", left: "16px", top: "50%", transform: "translateY(-50%)", fontSize: "20px", fontWeight: 800, color: "var(--text-main)" }}>₹</span>
                <input 
                  type="number"
@@ -113,11 +87,11 @@ function PaymentPage() {
             </div>
 
             {/* Selector Grid */}
-            <label style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", marginBottom: "var(--fs-xs, 12px)", display: "block" }}>
+            <label style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-secondary)", textTransform: "uppercase", marginBottom: "12px", display: "block" }}>
                Choose Payment Method
             </label>
             
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)", marginBottom: "28px" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px", marginBottom: "28px" }}>
                {PAYMENT_OPTIONS.map(opt => {
                   const isSelected = method === opt.id;
                   return (

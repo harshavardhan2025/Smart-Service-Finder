@@ -12,6 +12,7 @@ import {
   FaMoon,
   FaSun,
   FaSignOutAlt,
+  FaThLarge,
 } from "react-icons/fa";
 import { NavLink, Link } from "react-router-dom";
 
@@ -25,131 +26,36 @@ function Sidebar({ open: controlledOpen, onClose: controlledOnClose }) {
   );
 
   const [isMobile, setIsMobile] = useState(
-    () =>
-      typeof window !== "undefined" &&
-      window.innerWidth <= 768
+    () => typeof window !== "undefined" && window.innerWidth <= 768
   );
 
   const [authVersion, setAuthVersion] = useState(0);
 
-  /* =========================================================
-     RESPONSIVE SCREEN DETECTION
-  ========================================================= */
-
   useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth <= 768);
-    };
-
+    const handleResize = () => setIsMobile(window.innerWidth <= 768);
     window.addEventListener("resize", handleResize);
-
-    return () => {
-      window.removeEventListener("resize", handleResize);
-    };
+    return () => window.removeEventListener("resize", handleResize);
   }, []);
-
-  /* =========================================================
-     INITIALIZE THEME
-  ========================================================= */
 
   useEffect(() => {
-    const savedTheme =
-      localStorage.getItem("theme") || "light";
-
+    const savedTheme = localStorage.getItem("theme") || "light";
     setTheme(savedTheme);
-
-    document.documentElement.setAttribute(
-      "data-theme",
-      savedTheme
-    );
+    document.documentElement.setAttribute("data-theme", savedTheme);
   }, []);
-
-  /* =========================================================
-     SYNC THEME FROM OTHER COMPONENTS / TABS
-  ========================================================= */
 
   useEffect(() => {
     const handleThemeChange = () => {
-      const savedTheme =
-        localStorage.getItem("theme") || "light";
-
+      const savedTheme = localStorage.getItem("theme") || "light";
       setTheme(savedTheme);
-
-      document.documentElement.setAttribute(
-        "data-theme",
-        savedTheme
-      );
+      document.documentElement.setAttribute("data-theme", savedTheme);
     };
-
-    window.addEventListener(
-      "workzy-theme-change",
-      handleThemeChange
-    );
-
-    window.addEventListener(
-      "storage",
-      handleThemeChange
-    );
-
+    window.addEventListener("workzy-theme-change", handleThemeChange);
+    window.addEventListener("storage", handleThemeChange);
     return () => {
-      window.removeEventListener(
-        "workzy-theme-change",
-        handleThemeChange
-      );
-
-      window.removeEventListener(
-        "storage",
-        handleThemeChange
-      );
+      window.removeEventListener("workzy-theme-change", handleThemeChange);
+      window.removeEventListener("storage", handleThemeChange);
     };
   }, []);
-
-  /* =========================================================
-     CLOSE SIDEBAR WHEN ESCAPE IS PRESSED
-  ========================================================= */
-
-  useEffect(() => {
-    const handleEscape = (event) => {
-      if (event.key === "Escape") {
-        closeSidebar();
-      }
-    };
-
-    document.addEventListener(
-      "keydown",
-      handleEscape
-    );
-
-    return () => {
-      document.removeEventListener(
-        "keydown",
-        handleEscape
-      );
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [controlledOnClose]);
-
-  /* =========================================================
-     AUTH INFORMATION
-  ========================================================= */
-
-  const isLoggedIn =
-    !!sessionStorage.getItem("userId");
-
-  const userRole =
-    sessionStorage.getItem("userRole") || "";
-
-  /* =========================================================
-     TOGGLE SIDEBAR
-  ========================================================= */
-
-  const toggleSidebar = () => {
-    if (open) {
-      closeSidebar();
-    } else {
-      setInternalOpen(true);
-    }
-  };
 
   const closeSidebar = () => {
     if (typeof controlledOnClose === "function") {
@@ -158,148 +64,77 @@ function Sidebar({ open: controlledOpen, onClose: controlledOnClose }) {
     setInternalOpen(false);
   };
 
-  /* =========================================================
-     THEME TOGGLE
-  ========================================================= */
+  useEffect(() => {
+    const handleEscape = (event) => {
+      if (event.key === "Escape") closeSidebar();
+    };
+    document.addEventListener("keydown", handleEscape);
+    return () => document.removeEventListener("keydown", handleEscape);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [controlledOnClose]);
 
-  const toggleTheme = () => {
-    const nextTheme =
-      theme === "light" ? "dark" : "light";
-
-    setTheme(nextTheme);
-
-    localStorage.setItem(
-      "theme",
-      nextTheme
-    );
-
-    document.documentElement.setAttribute(
-      "data-theme",
-      nextTheme
-    );
-
-    /*
-      Custom event is required because the normal
-      "storage" event does not fire in the same tab
-      that changed localStorage.
-    */
-    window.dispatchEvent(
-      new Event("workzy-theme-change")
-    );
+  const toggleSidebar = () => {
+    if (open) closeSidebar();
+    else setInternalOpen(true);
   };
 
-  /* =========================================================
-     NAVIGATION LINKS
-  ========================================================= */
+  const toggleTheme = () => {
+    const nextTheme = theme === "light" ? "dark" : "light";
+    setTheme(nextTheme);
+    localStorage.setItem("theme", nextTheme);
+    document.documentElement.setAttribute("data-theme", nextTheme);
+    window.dispatchEvent(new Event("workzy-theme-change"));
+  };
 
+  const isLoggedIn = !!sessionStorage.getItem("userId");
+  const userRole = sessionStorage.getItem("userRole") || "";
+  const userName = sessionStorage.getItem("userName") || "";
+
+  let sidebarSubtitle = "Local Services Marketplace";
+  let sectionTitle = "Explore";
   const links = [];
 
-  let sidebarSubtitle =
-    "Explore Local Professionals";
-
   if (isLoggedIn) {
-    /* ================= USER ================= */
-
     if (userRole === "user") {
-      sidebarSubtitle =
-        "Customer Navigation";
-
+      sidebarSubtitle = userName ? `Signed in as ${userName.split(" ")[0]}` : "Customer Account";
+      sectionTitle = "Account";
       links.push(
+        { to: "/", icon: <FaHome size={15} />, label: "Home" },
+        { to: "/user-dashboard", icon: <FaThLarge size={14} />, label: "Dashboard" },
+        { to: "/my-bookings", icon: <FaBook size={14} />, label: "My Bookings" },
+        { to: "/plans-offers", icon: <FaPercent size={13} />, label: "Plans & Offers" },
+        { to: "/reviews", icon: <FaGift size={14} />, label: "Reviews & Rewards" },
+        { to: "/support", icon: <FaHeadset size={14} />, label: "Support" },
+        { to: "/profile", icon: <FaUser size={14} />, label: "My Profile" }
+      );
+    } else if (userRole === "worker") {
+      sidebarSubtitle = userName ? `${userName.split(" ")[0]} · Provider` : "Service Provider";
+      sectionTitle = "Workspace";
+      links.push(
+        { to: "/worker-dashboard", icon: <FaTools size={14} />, label: "Provider Dashboard" },
         {
-          to: "/",
-          icon: <FaHome />,
-          label: "Home Page",
-        },
-        {
-          to: "/user-dashboard",
-          icon: <FaUser />,
-          label: "My Dashboard",
-        },
-        {
-          to: "/my-bookings",
-          icon: <FaBook />,
-          label: "My Bookings",
-        },
-        {
-          to: "/plans-offers",
-          icon: <FaPercent />,
-          label: "Plans & Offers",
-        },
-        {
-          to: "/reviews",
-          icon: <FaGift />,
-          label: "Reviews & Rewards",
-        },
-        {
-          to: "/support",
-          icon: <FaHeadset />,
-          label: "Get Support",
-        },
-        {
-          to: "/profile",
-          icon: <FaUser />,
+          to: "/worker-dashboard",
+          state: { resetTab: "profile" },
+          icon: <FaUser size={14} />,
           label: "My Profile",
         }
       );
-    }
-
-    /* ================= WORKER ================= */
-
-    else if (userRole === "worker") {
-      sidebarSubtitle =
-        "Worker Navigation";
-
-      links.push(
-        {
-          to: "/worker-dashboard",
-          icon: <FaTools />,
-          label: "Worker Dashboard",
-        },
-        {
-          to: "/worker-dashboard",
-          state: {
-            resetTab: "profile",
-          },
-          icon: <FaUser />,
-          label: "My Profile",
-        }
-      );
-    }
-
-    /* ================= ADMIN ================= */
-
-    else if (userRole === "admin") {
-      sidebarSubtitle =
-        "Administrator Navigation";
-
+    } else if (userRole === "admin") {
+      sidebarSubtitle = "Administrator";
+      sectionTitle = "Administration";
       links.push({
         to: "/admin-dashboard",
-        icon: <FaUser />,
+        icon: <FaThLarge size={14} />,
         label: "Admin Dashboard",
       });
     }
-  }
-
-  /* ================= GUEST ================= */
-
-  else {
+  } else {
     links.push(
-      {
-        to: "/",
-        icon: <FaHome />,
-        label: "Home Page",
-      },
-      {
-        to: "/plans-offers",
-        icon: <FaPercent />,
-        label: "Plans & Offers",
-      }
+      { to: "/", icon: <FaHome size={15} />, label: "Home" },
+      { to: "/plans-offers", icon: <FaPercent size={13} />, label: "Plans & Offers" },
+      { to: "/support", icon: <FaHeadset size={14} />, label: "Help & Support" }
     );
   }
-
-  /* =========================================================
-     LOGOUT
-  ========================================================= */
 
   const handleLogout = () => {
     sessionStorage.removeItem("userRole");
@@ -307,671 +142,479 @@ function Sidebar({ open: controlledOpen, onClose: controlledOnClose }) {
     sessionStorage.removeItem("userName");
     sessionStorage.removeItem("userEmail");
     sessionStorage.removeItem("authToken");
-
-    localStorage.removeItem(
-      "manualLocationSet"
-    );
-
-    localStorage.removeItem(
-      "authSession"
-    );
-
+    localStorage.removeItem("manualLocationSet");
+    localStorage.removeItem("authSession");
     closeSidebar();
-
-    setAuthVersion(
-      (previous) => previous + 1
-    );
-
-    /*
-      Use a small timeout so the sidebar closes
-      before navigating.
-    */
+    setAuthVersion((prev) => prev + 1);
     setTimeout(() => {
       window.location.href = "/";
     }, 50);
   };
 
-  /* =========================================================
-     ACTIVE LINK STYLE
-  ========================================================= */
-
   const getLinkStyle = ({ isActive }) => ({
-    color: isActive
-      ? "var(--primary-dark)"
-      : "var(--text-secondary)",
-
+    color: isActive ? "var(--primary)" : "var(--text-secondary)",
     textDecoration: "none",
-
     display: "flex",
     alignItems: "center",
-
-    gap: "14px",
-
-    padding: "13px 15px",
-
-    borderRadius: "var(--fs-xs, 12px)",
-
-    fontSize: "14.5px",
-
-    fontWeight: isActive
-      ? 800
-      : 600,
-
-    background: isActive
-      ? "var(--primary-light)"
-      : "transparent",
-
-    border:
-      isActive
-        ? "1px solid var(--primary)"
-        : "1px solid transparent",
-
-    boxShadow: isActive
-      ? "0 4px 10px rgba(0,0,0,0.05)"
-      : "none",
-
-    transition:
-      "all 0.2s cubic-bezier(0.4,0,0.2,1)",
-
+    gap: "12px",
+    padding: "10px 12px",
+    borderRadius: "10px",
+    fontSize: "14px",
+    fontWeight: isActive ? 700 : 500,
+    lineHeight: 1.3,
+    background: isActive ? "var(--primary-light)" : "transparent",
+    border: "none",
+    boxShadow: "none",
+    position: "relative",
+    transition: "background 0.16s ease, color 0.16s ease",
     width: "100%",
-
     boxSizing: "border-box",
+    fontFamily: "var(--font-sans)",
   });
+
+  const isDark = theme === "dark";
 
   return (
     <>
-      {/* =====================================================
-          GLOBAL SIDEBAR STYLES
-      ===================================================== */}
-
       <style>{`
         .workzy-sidebar-link:hover {
-          background: var(--bg-card-hover) !important;
-          color: var(--primary) !important;
-          transform: translateX(4px);
+          background: var(--bg-subtle) !important;
+          color: var(--text-main) !important;
         }
-
         .workzy-sidebar-link:focus-visible {
           outline: 2px solid var(--primary);
           outline-offset: 2px;
         }
-
-        .workzy-sidebar-action:hover {
+        .workzy-sidebar-link[aria-current="page"]::before {
+          content: "";
+          position: absolute;
+          left: 0;
+          top: 8px;
+          bottom: 8px;
+          width: 3px;
+          border-radius: 0 3px 3px 0;
+          background: var(--primary);
+        }
+        .workzy-sidebar-close:hover {
+          background: var(--border) !important;
+          color: var(--text-main) !important;
+        }
+        .workzy-sidebar-theme-btn:hover {
           background: var(--bg-card-hover) !important;
         }
-
-        .workzy-sidebar-scroll::-webkit-scrollbar {
-          width: 5px;
+        .workzy-sidebar-auth-secondary:hover {
+          background: var(--bg-subtle) !important;
+          border-color: var(--border-strong) !important;
         }
-
+        .workzy-sidebar-auth-primary:hover {
+          filter: brightness(1.06);
+        }
+        .workzy-sidebar-scroll {
+          scrollbar-width: none;
+        }
+        .workzy-sidebar-scroll.is-scrolling {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+        }
+        .workzy-sidebar-scroll::-webkit-scrollbar {
+          width: 4px;
+        }
+        .workzy-sidebar-scroll::-webkit-scrollbar-button {
+          display: none;
+          width: 0;
+          height: 0;
+        }
         .workzy-sidebar-scroll::-webkit-scrollbar-track {
           background: transparent;
         }
-
         .workzy-sidebar-scroll::-webkit-scrollbar-thumb {
-          background: var(--primary-glow);
+          background: transparent;
           border-radius: 10px;
         }
-
-        .workzy-sidebar-scroll::-webkit-scrollbar-thumb:hover {
-          background: var(--primary);
+        .workzy-sidebar-scroll.is-scrolling::-webkit-scrollbar-thumb {
+          background: rgba(100, 116, 139, 0.45);
         }
-
         @media (max-width: 768px) {
           .workzy-sidebar-panel {
-            width: min(300px, 88vw) !important;
+            width: min(296px, 86vw) !important;
           }
         }
       `}</style>
 
-      {/* =====================================================
-          HAMBURGER / CLOSE BUTTON (Standalone Fallback Only)
-      ===================================================== */}
-
+      {/* Standalone Fallback Hamburger */}
       {!isControlled && (
         <button
           type="button"
           onClick={toggleSidebar}
-          aria-label={
-            open
-              ? "Close navigation menu"
-              : "Open navigation menu"
-          }
+          aria-label={open ? "Close navigation menu" : "Open navigation menu"}
           aria-expanded={open}
           style={{
             position: "fixed",
-
-            top: isMobile
-              ? "10px"
-              : "var(--fs-xs, 12px)",
-
-            left: open
-              ? "calc(min(280px, 88vw) - 48px)"
-              : isMobile
-                ? "10px"
-                : "18px",
-
+            top: isMobile ? "10px" : "12px",
+            left: open ? "calc(min(288px, 86vw) - 48px)" : isMobile ? "10px" : "18px",
             zIndex: 1102,
-
             width: "36px",
             height: "36px",
-
             padding: 0,
-
             display: "flex",
             alignItems: "center",
             justifyContent: "center",
-
-            background:
-              "var(--bg-card-hover)",
-
+            background: "var(--bg-card)",
             color: "var(--text-main)",
-
-            border:
-              "1.5px solid var(--border-color)",
-
-            borderBottom:
-              "1.5px solid var(--border-color)",
-
-            borderRadius: "var(--fs-xs, 12px)",
-
+            border: "1px solid var(--border-color)",
+            borderRadius: "10px",
             cursor: "pointer",
-
-            boxShadow:
-              "0 4px 12px rgba(0,0,0,0.18)",
-
-            backdropFilter:
-              "blur(10px)",
-
-            transition:
-              "all 0.2s ease",
+            boxShadow: "var(--shadow-sm)",
+            transition: "all 0.2s ease",
           }}
         >
-          {open ? (
-            <FaTimes size={16} />
-          ) : (
-            <FaBars size={16} />
-          )}
+          {open ? <FaTimes size={15} /> : <FaBars size={15} />}
         </button>
       )}
 
-      {/* =====================================================
-          BACKDROP
-      ===================================================== */}
-
+      {/* Backdrop */}
       {open && (
         <div
           onClick={closeSidebar}
           aria-hidden="true"
           style={{
             position: "fixed",
-
             inset: 0,
-
-            background:
-              "rgba(0,0,0,0.48)",
-
-            backdropFilter:
-              "blur(4px)",
-
-            WebkitBackdropFilter:
-              "blur(4px)",
-
+            background: "rgba(15, 23, 42, 0.45)",
+            backdropFilter: "blur(3px)",
+            WebkitBackdropFilter: "blur(3px)",
             zIndex: 1098,
           }}
         />
       )}
 
-      {/* =====================================================
-          SIDEBAR
-      ===================================================== */}
-
+      {/* Sidebar Drawer */}
       <aside
         className="workzy-sidebar-panel"
         aria-label="Main navigation"
         style={{
-          width: "280px",
-
+          width: "288px",
           height: "100dvh",
-
-          background:
-            "var(--bg-card)",
-
+          background: "var(--bg-card)",
           color: "var(--text-main)",
-
+          borderRight: "1px solid var(--border-color)",
           position: "fixed",
-
           top: 0,
-
-          left: open
-            ? 0
-            : "-310px",
-
-          padding:
-            "24px 18px 18px",
-
+          left: open ? 0 : "-312px",
+          padding: 0,
           boxSizing: "border-box",
-
           zIndex: 1100,
-
-          boxShadow: open
-            ? "10px 0 35px rgba(0,0,0,0.40)"
-            : "none",
-
-          transition:
-            "left 0.3s cubic-bezier(0.4,0,0.2,1)",
-
+          boxShadow: open ? "12px 0 36px -12px rgba(15, 23, 42, 0.28)" : "none",
+          transition: "left 0.26s cubic-bezier(0.22, 1, 0.36, 1)",
           display: "flex",
-
           flexDirection: "column",
-
           overflow: "hidden",
+          fontFamily: "var(--font-sans)",
         }}
       >
-
-        {/* ===================================================
-            LOGO / HEADER
-        =================================================== */}
-
+        {/* Header */}
         <div
           style={{
-            marginBottom: "18px",
-            paddingTop: "14px",
-            paddingBottom: "16px",
-            borderBottom: "1.5px solid var(--border-color)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "12px",
+            padding: "18px 20px",
+            borderBottom: "1px solid var(--border-color)",
           }}
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-            }}
-          >
+          <div style={{ display: "flex", alignItems: "center", gap: "11px", minWidth: 0 }}>
             <div
               style={{
+                width: "34px",
+                height: "34px",
+                borderRadius: "10px",
+                background: "var(--primary-light)",
+                color: "var(--primary)",
                 display: "flex",
                 alignItems: "center",
-                gap: "10px",
+                justifyContent: "center",
+                flexShrink: 0,
               }}
             >
-              <FaTools style={{ color: "var(--primary)", fontSize: "20px", flexShrink: 0 }} />
-
-              <h2
+              <FaTools size={15} />
+            </div>
+            <div style={{ minWidth: 0 }}>
+              <div
                 style={{
-                  margin: 0,
-                  fontSize: "21px",
+                  fontSize: "19px",
                   fontWeight: 800,
-                  letterSpacing: "-0.4px",
+                  letterSpacing: "-0.025em",
+                  lineHeight: 1.1,
                   whiteSpace: "nowrap",
                 }}
               >
                 <span style={{ color: "var(--text-main)" }}>Work</span>
-                {/* 'zy' — must match Navbar brand colour: #92400e = 7.3:1 on white (WCAG AA ✓) */}
+                {/* Matches Navbar brand colour for contrast across themes */}
                 <span style={{ color: "var(--brand-accent, #92400e)" }}>zy</span>
-              </h2>
+              </div>
+              <div
+                style={{
+                  fontSize: "11.5px",
+                  color: "var(--text-muted)",
+                  fontWeight: 500,
+                  marginTop: "2px",
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                }}
+              >
+                {sidebarSubtitle}
+              </div>
             </div>
-
-            <button
-              type="button"
-              onClick={closeSidebar}
-              aria-label="Close navigation menu"
-              style={{
-                width: "34px",
-                height: "34px",
-                padding: 0,
-                borderRadius: "9px",
-                border: "1.5px solid var(--border-color)",
-                background: "var(--bg-card-hover)",
-                color: "var(--text-main)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                cursor: "pointer",
-                flexShrink: 0,
-                transition: "all 0.2s ease",
-              }}
-            >
-              <FaTimes size={15} />
-            </button>
           </div>
 
-          <p
+          <button
+            type="button"
+            className="workzy-sidebar-close"
+            onClick={closeSidebar}
+            aria-label="Close navigation menu"
             style={{
-              margin: "8px 0 0 46px",
-              fontSize: "var(--fs-sm, 14px)",
+              width: "32px",
+              height: "32px",
+              padding: 0,
+              borderRadius: "8px",
+              border: "none",
+              background: "var(--bg-subtle)",
               color: "var(--text-secondary)",
-              fontWeight: 500,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              flexShrink: 0,
+              boxShadow: "none",
+              transition: "background 0.15s ease, color 0.15s ease",
             }}
           >
-            {sidebarSubtitle}
-          </p>
+            <FaTimes size={13} />
+          </button>
         </div>
 
-        {/* ===================================================
-            NAVIGATION
-        =================================================== */}
-
+        {/* Navigation Links */}
         <nav
           key={authVersion}
           className="workzy-sidebar-scroll"
           style={{
             display: "flex",
-
             flexDirection: "column",
-
-            gap: "6px",
-
+            gap: "4px",
             flex: 1,
-
             overflowY: "auto",
-
-            paddingRight: "3px",
+            padding: "16px 14px",
           }}
         >
-          {links.map(
-            ({
-              to,
-              state,
-              icon,
-              label,
-            }) => (
-              <NavLink
-                key={`${label}-${to}`}
-                to={to}
-                state={state}
-                onClick={closeSidebar}
-                className="workzy-sidebar-link"
-                style={getLinkStyle}
-              >
-                {/* aria-hidden: icon is decorative; link text (label) provides the accessible name */}
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: "22px",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    fontSize: "17px",
-                  }}
-                >
-                  {icon}
-                </span>
-
-                <span>{label}</span>
-              </NavLink>
-            )
-          )}
-
-          {/* =================================================
-              THEME TOGGLE
-          ================================================= */}
-
           <div
             style={{
-              marginTop: "14px",
-
-              paddingTop: "14px",
-
-              borderTop:
-                "1.5px solid var(--border-color)",
+              fontSize: "11px",
+              fontWeight: 700,
+              letterSpacing: "0.08em",
+              textTransform: "uppercase",
+              color: "var(--text-muted)",
+              padding: "0 12px 6px",
             }}
           >
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="workzy-sidebar-action"
+            {sectionTitle}
+          </div>
+
+          {links.map(({ to, state, icon, label }) => (
+            <NavLink
+              key={`${label}-${to}`}
+              to={to}
+              state={state}
+              end={to === "/"}
+              onClick={closeSidebar}
+              className="workzy-sidebar-link"
+              style={getLinkStyle}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: "20px",
+                  height: "20px",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  opacity: 0.9,
+                }}
+              >
+                {icon}
+              </span>
+              <span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {label}
+              </span>
+            </NavLink>
+          ))}
+        </nav>
+
+        {/* Bottom Docked Controls (Appearance + Auth + Footer) */}
+        <div
+          style={{
+            padding: "14px 16px 16px",
+            borderTop: "1px solid var(--border-color)",
+            display: "flex",
+            flexDirection: "column",
+            gap: "12px",
+            background: "var(--bg-card)",
+          }}
+        >
+          {/* Clean Theme Toggle Switch Row */}
+          <button
+            type="button"
+            className="workzy-sidebar-theme-btn"
+            onClick={toggleTheme}
+            role="switch"
+            aria-checked={isDark}
+            aria-label={`Switch to ${isDark ? "light" : "dark"} theme`}
+            style={{
+              width: "100%",
+              padding: "10px 12px",
+              background: "var(--bg-subtle)",
+              color: "var(--text-main)",
+              border: "1px solid var(--border-color)",
+              borderRadius: "10px",
+              fontWeight: 600,
+              fontSize: "13px",
+              cursor: "pointer",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              boxShadow: "none",
+              transform: "none",
+              transition: "background 0.15s ease",
+              fontFamily: "var(--font-sans)",
+            }}
+          >
+            <span style={{ display: "inline-flex", alignItems: "center", gap: "9px" }}>
+              <span style={{ color: isDark ? "var(--accent)" : "var(--primary)", display: "flex" }}>
+                {isDark ? <FaSun size={14} /> : <FaMoon size={13} />}
+              </span>
+              <span>{isDark ? "Dark Mode" : "Light Mode"}</span>
+            </span>
+
+            {/* Visual Switch Pill */}
+            <span
+              aria-hidden="true"
               style={{
-                width: "100%",
-
-                padding:
-                  "11px 13px",
-
-                background:
-                  "var(--bg-card-hover)",
-
-                color: "var(--text-main)",
-
-                border:
-                  "1.5px solid var(--border-color)",
-
-                borderBottom:
-                  "1.5px solid var(--border-color)",
-
-                borderRadius: "11px",
-
-                fontWeight: 700,
-
-                fontSize: "12.5px",
-
-                cursor: "pointer",
-
-                display: "flex",
-
+                width: "36px",
+                height: "20px",
+                borderRadius: "999px",
+                background: isDark ? "var(--primary)" : "var(--border-strong)",
+                padding: "2px",
+                boxSizing: "border-box",
+                display: "inline-flex",
                 alignItems: "center",
-
-                justifyContent:
-                  "space-between",
-
-                boxShadow: "none",
-
-                transform: "none",
+                justifyContent: isDark ? "flex-end" : "flex-start",
+                transition: "background 0.2s ease",
               }}
             >
               <span
                 style={{
-                  display: "flex",
-                  alignItems: "center",
-                  gap: "8px",
+                  width: "16px",
+                  height: "16px",
+                  borderRadius: "50%",
+                  background: "#ffffff",
+                  boxShadow: "0 1px 2px rgba(0,0,0,0.2)",
                 }}
-              >
-                {theme === "dark" ? (
-                  <FaSun />
-                ) : (
-                  <FaMoon />
-                )}
+              />
+            </span>
+          </button>
 
-                Appearance
-              </span>
-
-              <span
-                style={{
-                  color:
-                    theme === "dark"
-                      ? "var(--warning)"
-                      : "var(--primary)",
-
-                  fontWeight: 800,
-                }}
-              >
-                {theme === "dark"
-                  ? "Light"
-                  : "Dark"}
-              </span>
+          {/* Auth Actions */}
+          {isLoggedIn ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              style={{
+                width: "100%",
+                height: "40px",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "8px",
+                background: "var(--danger-light)",
+                color: "var(--text-danger)",
+                border: "1px solid var(--danger-border)",
+                borderRadius: "10px",
+                fontSize: "13.5px",
+                fontWeight: 700,
+                cursor: "pointer",
+                boxShadow: "none",
+                transform: "none",
+                fontFamily: "var(--font-sans)",
+              }}
+            >
+              <FaSignOutAlt size={13} />
+              Sign Out
             </button>
-          </div>
-
-          {/* =================================================
-              AUTH ACTIONS
-          ================================================= */}
-
-          <div
-            style={{
-              marginTop: "var(--fs-xs, 12px)",
-
-              paddingTop: "var(--fs-xs, 12px)",
-
-              borderTop:
-                "1px solid var(--border-color)",
-            }}
-          >
-            {isLoggedIn ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                style={{
-                  width: "100%",
-
-                  padding: "11px",
-
-                  display: "flex",
-
-                  alignItems: "center",
-
-                  justifyContent:
-                    "center",
-
-                  gap: "8px",
-
-                  background:
-                    "var(--danger-grad)",
-
-                  color: "#ffffff",
-
-                  border:
-                    "1px solid var(--border-color)",
-
-                  borderBottom:
-                    "3px solid var(--danger)",
-
-                  borderRadius: "10px",
-
-                  fontWeight: 800,
-
-                  cursor: "pointer",
-
-                  boxShadow:
-                    "0 5px 12px var(--danger-light)",
-                }}
-              >
-                <FaSignOutAlt />
-
-                Logout
-              </button>
-            ) : (
-              <div
-                style={{
-                  display: "flex",
-
-                  flexDirection:
-                    "column",
-
-                  gap: "8px",
-                }}
-              >
-                <Link
-                  to="/login"
-                  onClick={closeSidebar}
+          ) : (
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px" }}>
+              <Link to="/login" onClick={closeSidebar} style={{ textDecoration: "none" }}>
+                <button
+                  type="button"
+                  className="workzy-sidebar-auth-secondary"
                   style={{
-                    textDecoration:
-                      "none",
+                    width: "100%",
+                    height: "40px",
+                    background: "var(--bg-card)",
+                    color: "var(--text-main)",
+                    border: "1px solid var(--border-strong)",
+                    borderRadius: "10px",
+                    fontSize: "13.5px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    boxShadow: "none",
+                    transform: "none",
+                    transition: "background 0.15s ease, border-color 0.15s ease",
+                    fontFamily: "var(--font-sans)",
                   }}
                 >
-                  <button
-                    type="button"
-                    style={{
-                      width: "100%",
+                  Login
+                </button>
+              </Link>
 
-                      padding: "11px",
-
-                      background:
-                        "transparent",
-
-                      color: "var(--text-main)",
-
-                      border:
-                        "1.5px solid var(--border-color)",
-
-                      borderBottom:
-                        "1.5px solid var(--border-color)",
-
-                      borderRadius:
-                        "10px",
-
-                      fontWeight: 700,
-
-                      cursor: "pointer",
-
-                      boxShadow: "none",
-                    }}
-                  >
-                    Login
-                  </button>
-                </Link>
-
-                <Link
-                  to="/signup"
-                  onClick={closeSidebar}
+              <Link to="/signup" onClick={closeSidebar} style={{ textDecoration: "none" }}>
+                <button
+                  type="button"
+                  className="workzy-sidebar-auth-primary"
                   style={{
-                    textDecoration:
-                      "none",
+                    width: "100%",
+                    height: "40px",
+                    background: "var(--primary)",
+                    color: "var(--text-inverse)",
+                    border: "none",
+                    borderRadius: "10px",
+                    fontSize: "13.5px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                    boxShadow: "none",
+                    transform: "none",
+                    transition: "filter 0.15s ease",
+                    fontFamily: "var(--font-sans)",
                   }}
                 >
-                  <button
-                    type="button"
-                    style={{
-                      width: "100%",
+                  Sign Up
+                </button>
+              </Link>
+            </div>
+          )}
 
-                      padding: "11px",
-
-                      background:
-                        "var(--primary-grad)",
-
-                      color: "white",
-
-                      border:
-                        "1px solid var(--primary-glow)",
-
-                      borderBottom:
-                        "3px solid var(--primary-hover)",
-
-                      borderRadius:
-                        "10px",
-
-                      fontWeight: 800,
-
-                      cursor: "pointer",
-
-                      boxShadow:
-                        "0 5px 12px var(--primary-glow)",
-                    }}
-                  >
-                    Signup
-                  </button>
-                </Link>
-              </div>
-            )}
-          </div>
-        </nav>
-
-        {/* ===================================================
-            FOOTER
-        =================================================== */}
-
-        <div
-          style={{
-            marginTop: "14px",
-
-            paddingTop: "14px",
-
-            borderTop:
-              "1px solid var(--border-color)",
-
-            textAlign: "center",
-          }}
-        >
+          {/* Footer */}
           <p
             style={{
-              fontSize: "var(--fs-xs, 12px)",
-
-              color: "var(--text-secondary)",
-
-              margin: 0,
-
+              fontSize: "11.5px",
+              color: "var(--text-muted)",
+              margin: "2px 0 0 0",
+              textAlign: "center",
               fontWeight: 500,
             }}
           >
-            Workzy © 2026
+            © 2026 Workzy Inc.
           </p>
         </div>
       </aside>

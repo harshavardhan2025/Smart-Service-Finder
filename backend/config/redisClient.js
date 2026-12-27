@@ -3,9 +3,11 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-let redisUrl = process.env.REDIS_URL;
-const clientEnabled = !!redisUrl;
-if (redisUrl) redisUrl = redisUrl.replace(/^['\"]|['\"]$/g, '');
+const rawRedisUrl = typeof process.env.REDIS_URL === 'string'
+  ? process.env.REDIS_URL.trim().replace(/^['"]|['"]$/g, '')
+  : '';
+const clientEnabled = rawRedisUrl.length > 0;
+const isTls = rawRedisUrl.toLowerCase().startsWith('rediss://');
 
 const state = {
   status: clientEnabled ? 'disconnected' : 'disabled',
@@ -20,7 +22,7 @@ const state = {
 };
 
 const client = clientEnabled ? createClient({
-  url: redisUrl,
+  url: rawRedisUrl,
   socket: {
     connectTimeout: 5000,
     reconnectStrategy: (retries) => {
@@ -29,7 +31,7 @@ const client = clientEnabled ? createClient({
       if (retries > 20) { state.status = 'degraded'; return 30000; }
       return Math.min(retries * 1000, 10000);
     },
-    ...(redisUrl.startsWith('rediss://') ? { rejectUnauthorized: false, tls: true } : {})
+    ...(isTls ? { tls: true, rejectUnauthorized: true } : {})
   }
 }) : null;
 
@@ -48,7 +50,7 @@ if (clientEnabled && client) {
   client.on('error', (err) => {
     state.lastErrorAt = new Date().toISOString();
     state.lastError = err.message || String(err);
-    if (client.isOpen) { state.status = 'degraded'; return; }
+    if (client.isReady) { state.status = 'degraded'; return; }
     state.status = 'disconnected';
     const now = Date.now();
     if (now - lastLoggedErrorTime > 60000) {
@@ -62,39 +64,63 @@ if (clientEnabled && client) {
 
 async function ensureConnected() {
   if (!clientEnabled || !client) return false;
-  if (client.isOpen) return true;
+  if (client.isReady) return true;
 
   if (!connectionPromise) {
     state.status = 'connecting';
-    connectionPromise = client.connect()
-      .then(() => { connectionPromise = null; state.status = 'connected'; state.lastConnectedAt = new Date().toISOString(); return true; })
-      .catch((err) => { connectionPromise = null; state.status = 'disconnected'; state.lastError = err.message || String(err); state.lastErrorAt = new Date().toISOString(); return false; });
+    const connectAttempt = client.connect()
+      .then(() => {
+        state.status = client.isReady ? 'connected' : 'connecting';
+        state.lastConnectedAt = new Date().toISOString();
+        return client.isReady;
+      })
+      .catch((err) => {
+        state.status = 'disconnected';
+        state.lastError = err.message || String(err);
+        state.lastErrorAt = new Date().toISOString();
+        return false;
+      })
+      .finally(() => {
+        connectionPromise = null;
+      });
+    connectionPromise = connectAttempt;
   }
 
-  // Race against 3s timeout so a down Redis never blocks a request
   let timeoutId;
   const result = await Promise.race([
     connectionPromise,
-    new Promise(resolve => { timeoutId = setTimeout(() => resolve(false), 3000); })
+    new Promise((resolve) => { timeoutId = setTimeout(() => resolve(false), 3000); })
   ]);
   clearTimeout(timeoutId);
-  return result;
+  return Boolean(result && client.isReady);
 }
-
-if (clientEnabled) ensureConnected().catch(() => {});
 
 async function withRetry(operation, maxRetries = 2) {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    try { return await operation(); }
-    catch (err) {
+    try {
+      return await operation();
+    } catch (err) {
       if (attempt === maxRetries) throw err;
-      await new Promise(r => setTimeout(r, (attempt + 1) * 100));
+      await new Promise((r) => setTimeout(r, (attempt + 1) * 100));
     }
   }
 }
 
-// L1 in-memory cache for 0ms local hits
+// Bounded L1 in-memory cache storing serialized JSON to prevent reference mutation
+const L1_MAX_ENTRIES = 500;
+const L1_MAX_TTL_MS = 30000;
 const l1Cache = new Map();
+
+function setL1(key, jsonStr, ttlSeconds) {
+  const ttlMs = Math.min(Math.max(1, ttlSeconds) * 1000, L1_MAX_TTL_MS);
+  if (l1Cache.size >= L1_MAX_ENTRIES && !l1Cache.has(key)) {
+    const oldestKey = l1Cache.keys().next().value;
+    if (oldestKey !== undefined) l1Cache.delete(oldestKey);
+  }
+  l1Cache.delete(key);
+  l1Cache.set(key, { json: jsonStr, expiry: Date.now() + ttlMs });
+}
+
 setInterval(() => {
   const now = Date.now();
   for (const [key, item] of l1Cache.entries()) {
@@ -103,17 +129,28 @@ setInterval(() => {
 }, 30000).unref();
 
 export async function getCache(key) {
+  if (typeof key !== 'string' || !key) return null;
   state.totalOperations++;
   const l1 = l1Cache.get(key);
-  if (l1 && l1.expiry > Date.now()) { state.cacheHits++; return l1.value; }
+  if (l1 && l1.expiry > Date.now()) {
+    try {
+      state.cacheHits++;
+      return JSON.parse(l1.json);
+    } catch {
+      l1Cache.delete(key);
+    }
+  }
 
   try {
     const connected = await ensureConnected();
-    if (!connected || !client.isOpen) { state.cacheMisses++; return null; }
+    if (!connected || !client.isReady) {
+      state.cacheMisses++;
+      return null;
+    }
     const value = await withRetry(() => client.get(key));
     if (value) {
       const parsed = JSON.parse(value);
-      l1Cache.set(key, { value: parsed, expiry: Date.now() + 30000 });
+      setL1(key, value, 30);
       state.cacheHits++;
       return parsed;
     }
@@ -122,77 +159,120 @@ export async function getCache(key) {
   } catch (err) {
     state.failedOperations++;
     state.cacheMisses++;
-    console.error(`❌ Redis GET "${key}":`, err.message);
+    console.error(`Redis GET "${key}" failed:`, err.message);
     return null;
   }
 }
 
 export async function setCache(key, value, ttlSeconds = 120) {
+  if (typeof key !== 'string' || !key || value === undefined) return false;
+  const ttl = Math.max(1, Math.floor(Number(ttlSeconds) || 120));
+  let jsonStr;
+  try {
+    jsonStr = JSON.stringify(value);
+    if (jsonStr === undefined) return false;
+  } catch {
+    return false;
+  }
   state.totalOperations++;
-  l1Cache.set(key, { value, expiry: Date.now() + ttlSeconds * 1000 });
+  setL1(key, jsonStr, ttl);
   try {
     const connected = await ensureConnected();
-    if (!connected || !client.isOpen) return false;
-    await withRetry(() => client.set(key, JSON.stringify(value), { EX: ttlSeconds }));
+    if (!connected || !client.isReady) return false;
+    await withRetry(() => client.set(key, jsonStr, { EX: ttl }));
     return true;
   } catch (err) {
     state.failedOperations++;
-    console.error(`❌ Redis SET "${key}":`, err.message);
+    console.error(`Redis SET "${key}" failed:`, err.message);
     return false;
   }
 }
 
 export async function delCache(key) {
+  if (typeof key !== 'string' || !key) return false;
   state.totalOperations++;
   l1Cache.delete(key);
   try {
     const connected = await ensureConnected();
-    if (!connected || !client.isOpen) return false;
+    if (!connected || !client.isReady) return false;
     await withRetry(() => client.del(key));
     return true;
   } catch (err) {
     state.failedOperations++;
-    console.error(`❌ Redis DEL "${key}":`, err.message);
+    console.error(`Redis DEL "${key}" failed:`, err.message);
     return false;
   }
 }
 
 export async function getVersion(prefix) {
+  const safePrefix = String(prefix || '');
   try {
     const connected = await ensureConnected();
-    if (!connected || !client.isOpen) return Date.now().toString();
-    let version = await withRetry(() => client.get(`${prefix}:version`));
-    if (!version) {
-      version = Date.now().toString();
-      await client.set(`${prefix}:version`, version);
-    }
-    return version;
+    if (!connected || !client.isReady) return 'v0';
+    const versionKey = `${safePrefix}:version`;
+    await withRetry(() => client.set(versionKey, '1', { NX: true }));
+    const version = await withRetry(() => client.get(versionKey));
+    return version || '1';
   } catch {
     state.failedOperations++;
-    return Date.now().toString();
+    return 'v0';
   }
 }
 
 export async function invalidateVersion(prefix) {
+  const safePrefix = `${String(prefix || '')}:`;
   for (const key of l1Cache.keys()) {
-    if (key.startsWith(prefix)) l1Cache.delete(key);
+    if (key.startsWith(safePrefix)) l1Cache.delete(key);
   }
   try {
     const connected = await ensureConnected();
-    if (!connected || !client.isOpen) return;
-    await withRetry(() => client.set(`${prefix}:version`, Date.now().toString()));
+    if (!connected || !client.isReady) return;
+    await withRetry(() => client.incr(`${safePrefix}version`));
   } catch {
     state.failedOperations++;
   }
 }
 
-export async function getRedisHealth() {
-  if (!clientEnabled) return { status: 'disabled', message: 'REDIS_URL not configured' };
+/**
+ * Best-effort distributed lock using Redis SET NX PX.
+ * Falls back to `true` when Redis is disabled so single-instance cron can still run under local mutex.
+ */
+export async function acquireLock(lockKey, ttlMs = 55000) {
+  try {
+    const connected = await ensureConnected();
+    if (!connected || !client.isReady) return { acquired: !clientEnabled, token: null };
+    const token = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const ok = await client.set(lockKey, token, { NX: true, PX: ttlMs });
+    return { acquired: ok === 'OK', token: ok === 'OK' ? token : null };
+  } catch {
+    return { acquired: false, token: null };
+  }
+}
+
+export async function releaseLock(lockKey, token) {
+  if (!token) return;
+  try {
+    if (client && client.isReady) {
+      const current = await client.get(lockKey);
+      if (current === token) {
+        await client.del(lockKey);
+      }
+    }
+  } catch {
+    // Let TTL expire naturally
+  }
+}
+
+export async function getRedisHealth(includeDetails = false) {
+  if (!clientEnabled) return { status: 'disabled' };
+
+  const lookups = state.cacheHits + state.cacheMisses;
+  const base = { status: state.status };
+  if (!includeDetails) return base;
 
   const health = {
-    status: state.status,
+    ...base,
     lastConnectedAt: state.lastConnectedAt,
-    lastError: state.lastError,
     lastErrorAt: state.lastErrorAt,
     reconnectAttempts: state.reconnectAttempts,
     stats: {
@@ -200,7 +280,7 @@ export async function getRedisHealth() {
       failedOperations: state.failedOperations,
       cacheHits: state.cacheHits,
       cacheMisses: state.cacheMisses,
-      hitRate: state.totalOperations > 0 ? `${((state.cacheHits / state.totalOperations) * 100).toFixed(1)}%` : 'N/A',
+      hitRate: lookups > 0 ? `${((state.cacheHits / lookups) * 100).toFixed(1)}%` : 'N/A',
       l1CacheSize: l1Cache.size,
     },
     ping: null,
@@ -208,15 +288,15 @@ export async function getRedisHealth() {
 
   try {
     const connected = await ensureConnected();
-    if (connected && client.isOpen) {
+    if (connected && client.isReady) {
       const start = Date.now();
       const pong = await client.ping();
-      health.ping = { ok: pong === 'PONG', latencyMs: Date.now() - start, response: pong };
+      health.ping = { ok: pong === 'PONG', latencyMs: Date.now() - start };
     } else {
-      health.ping = { ok: false, message: 'Client not connected' };
+      health.ping = { ok: false };
     }
-  } catch (err) {
-    health.ping = { ok: false, error: err.message || String(err) };
+  } catch {
+    health.ping = { ok: false };
   }
 
   return health;

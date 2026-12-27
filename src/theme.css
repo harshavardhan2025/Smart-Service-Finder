@@ -1,135 +1,191 @@
-/* theme.css
-   Centralized design tokens for Light and Dark modes.
-   Variables are defined on :root (light) and overridden when
-   the document has data-theme="dark" (or .dark-mode class).
-*/
+/* =========================================================
+   WORKZY DESIGN SYSTEM v3 — SINGLE SOURCE OF TRUTH
+   Cohesive Deep Teal + Warm Amber + Crisp Neutral palette.
+   WCAG AA contrast verified in BOTH Light and Dark modes.
+========================================================= */
 
-:root {
-  /* ── Typography Scale (6-step canonical — use ONLY these) ───────────────
-     --fs-xs   → captions, labels, micro-copy   (11px)
-     --fs-sm   → secondary body, table cells    (13px)
-     --fs-base → primary body text              (15px)
-     --fs-lg   → card titles, strong labels     (17px)
-     --fs-xl   → section headings               (20px)
-     --fs-2xl  → page-level h2 / hero text      (24px)
-  ──────────────────────────────────────────────────── */
-  --fs-xs:   0.6875rem;  /* 11px */
-  --fs-sm:   0.8125rem;  /* 13px */
-  --fs-base: 0.9375rem;  /* 15px */
-  --fs-lg:   1.0625rem;  /* 17px */
-  --fs-xl:   1.25rem;    /* 20px */
-  --fs-2xl:  1.5rem;     /* 24px */
+:root,
+[data-theme="light"] {
+  /* ── Typography Scale ──────────────────────────────────── */
+  --font-sans: 'Outfit', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --fs-xs:   0.75rem;    /* 12px — badges, captions, micro-labels */
+  --fs-sm:   0.8125rem;  /* 13px — secondary body, meta */
+  --fs-base: 0.9375rem;  /* 15px — primary body text */
+  --fs-lg:   1.0625rem;  /* 17px — card titles, strong labels */
+  --fs-xl:   1.25rem;    /* 20px — section headings */
+  --fs-2xl:  1.625rem;   /* 26px — page-level headings */
 
-  /* ── Text-color tokens (5 semantic — no raw hex outside these) ──────────
-     --text-main      → default body text (highest contrast)
-     --text-muted     → secondary / helper text
-     --text-inverse   → text on dark/colored backgrounds
-     --text-success   → positive feedback, amounts credited
-     --text-danger    → errors, destructive actions
-  ──────────────────────────────────────────────────── */
+  /* ── Spacing Scale ─────────────────────────────────────── */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
 
-  /* Primary palette */
-  --primary: #31525b; /* deep teal */
-  --primary-hover: #1f353b;
-  --primary-light: #e8f6f7;
-  --primary-dark: #0e1719;
+  /* ── Radii ─────────────────────────────────────────────── */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 9999px;
 
-  --secondary: #b3dee5;
+  /* ── Brand Palette (Light) ─────────────────────────────── */
+  --primary: #1E4D57;          /* Rich deep teal — 9.1:1 on white */
+  --primary-hover: #163A42;
+  --primary-light: #E8F3F5;    /* Soft teal tint */
+  --primary-dark: #0F2930;
+  --primary-glow: rgba(30, 77, 87, 0.14);
 
-  /* Status colors */
-  --success: #10b981;
-  --success-light: rgba(16, 185, 129, 0.1);
-  --warning: #eab308;
-  --warning-light: rgba(234, 179, 8, 0.15);
-  --danger: #ef4444;
-  --danger-light: rgba(239, 68, 68, 0.1);
+  --secondary: #CBE5EA;        /* Soft coastal mist (never put white text on this!) */
+  --secondary-text: #163A42;
 
-  /* Utility glows */
-  --primary-glow: rgba(49, 82, 91, 0.15);
+  --accent: #F59E0B;           /* Warm golden amber (pair with #1C1917 dark text!) */
+  --accent-hover: #D97706;
+  --accent-soft: #FEF3C7;
+  --accent-text: #92400E;      /* WCAG AA on #FEF3C7 & white */
 
-  /* Gradients */
-  --primary-grad: linear-gradient(135deg, #31525b 0%, #b3dee5 100%);
-  --success-grad: linear-gradient(135deg, #31525b 0%, #1f353b 100%);
-  --danger-grad: linear-gradient(135deg, #ef4444 0%, #b91c1c 100%);
+  /* ── Semantic Status Colors (Light) ────────────────────── */
+  --success: #059669;
+  --success-light: #ECFDF5;
+  --success-border: #A7F3D0;
+  --text-success: #047857;
 
-  /* Backgrounds */
-  --bg-main: #f8fafc;               /* light page background */
-  --bg-card: rgba(255, 255, 255, 0.95);
-  --bg-card-hover: #ffffff;
-  --border-color: rgba(226, 232, 240, 0.8);
+  --warning: #D97706;
+  --warning-light: #FEF3C7;
+  --warning-border: #FDE68A;
+  --text-warning: #92400E;
 
-  /* Text (map to semantic 5-token set above) */
-  --text-main: #0f172a;       /* default body — 16.5:1 on white */
-  --text-primary: #1e293b;    /* alias kept for compat; prefer --text-main */
-  --text-secondary: #475569;  /* alias; prefer --text-muted */
-  --text-muted: #475569;      /* helper text — 7.3:1 on white — WCAG AA ✓ */
-  --text-inverse: #ffffff;    /* text on dark/primary surfaces */
-  --text-success: #15803d;    /* ≥4.5:1 on white — WCAG AA ✓ */
-  --text-danger: #b91c1c;     /* ≥4.5:1 on white — WCAG AA ✓ */
+  --danger: #DC2626;
+  --danger-light: #FEF2F2;
+  --danger-border: #FECACA;
+  --text-danger: #B91C1C;
 
-  /* Hero section */
-  --hero-bg: linear-gradient(135deg, #1f353b 0%, #0e1719 100%);
-  --hero-border: rgba(49, 82, 91, 0.3);
-  --hero-text: #ffffff;
-  --hero-subtext: rgba(179, 222, 229, 0.9);
+  --info: #0284C7;
+  --info-light: #F0F9FF;
+  --info-border: #BAE6FD;
+  --text-info: #0369A1;
 
-  /* Shadows & blur */
-  --shadow-3d: 0 10px 30px -5px rgba(49, 82, 91, 0.05), 0 4px 12px -2px rgba(0, 0, 0, 0.03);
+  /* ── Surfaces & Borders (Light) ────────────────────────── */
+  --bg-main: #F3F6F8;
+  --bg-card: #FFFFFF;
+  --bg-card-hover: #F8FAFC;
+  --bg-subtle: #F1F5F9;
+  --bg-input: #FFFFFF;
+  --border: #E2E8F0;
+  --border-color: #E2E8F0;
+  --border-strong: #CBD5E1;
+
+  /* ── Text Hierarchy (Light — all WCAG AA+) ─────────────── */
+  --text-main: #0F172A;        /* 17:1 on white */
+  --text-primary: #0F172A;
+  --text-secondary: #334155;   /* 10.3:1 on white */
+  --text-muted: #526071;       /* 6.4:1 on white */
+  --text-inverse: #FFFFFF;
+
+  /* ── Gradients & Special Surfaces ──────────────────────── */
+  --primary-grad: linear-gradient(135deg, #1E4D57 0%, #2C6E7C 100%);
+  --success-grad: linear-gradient(135deg, #059669 0%, #047857 100%);
+  --danger-grad: linear-gradient(135deg, #DC2626 0%, #B91C1C 100%);
+  --hero-bg: linear-gradient(135deg, #123138 0%, #1E4D57 55%, #26606C 100%);
+  --hero-border: rgba(255, 255, 255, 0.08);
+  --hero-text: #FFFFFF;
+  --hero-subtext: rgba(226, 240, 243, 0.9);
+  --ribbon-bg: linear-gradient(90deg, #DFB352 0%, #E4AC3E 50%, #F0A82B 100%);
+  --ribbon-border: rgba(180, 128, 28, 0.25);
+  --ribbon-text: #1E3A8A;
+  --ribbon-subtext: rgba(30, 58, 138, 0.88);
+  --ai-banner-bg: linear-gradient(135deg, #0B1920 0%, #122B33 55%, #0B3630 100%);
+  --ai-banner-border: rgba(16, 185, 129, 0.35);
+
+  /* ── Elevation & Blur ──────────────────────────────────── */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 2px 8px -2px rgba(15, 23, 42, 0.06), 0 1px 3px rgba(15, 23, 42, 0.04);
+  --shadow-3d: 0 4px 16px -4px rgba(15, 23, 42, 0.07), 0 2px 6px -2px rgba(15, 23, 42, 0.04);
   --card-shadow: var(--shadow-3d);
-  --hover-shadow: 0 20px 40px -5px rgba(49, 82, 91, 0.12), 0 8px 24px -2px rgba(0, 0, 0, 0.08);
-  --blur: blur(12px);
+  --shadow-hover: 0 12px 28px -6px rgba(30, 77, 87, 0.14), 0 4px 10px -3px rgba(15, 23, 42, 0.06);
+  --hover-shadow: var(--shadow-hover);
+  --blur: blur(14px);
 }
 
-/* Dark mode overrides */
-[data-theme="dark"] {
-  --primary: #a0c8d1;
-  --primary-hover: #7baebf;
-  --primary-light: #0e1719;
-  --primary-dark: #f8fafc;
-
-  --secondary: #324e56;
-
-  --success: #6ee7b7;
-  --success-light: rgba(110, 231, 183, 0.1);
-  --warning: #fcd34d;
-  --warning-light: rgba(252, 211, 77, 0.15);
-  --danger: #f87171;
-  --danger-light: rgba(248, 113, 113, 0.1);
-
-  --primary-glow: rgba(160, 200, 209, 0.2);
-
-  --primary-grad: linear-gradient(135deg, #a0c8d1 0%, #324e56 100%);
-  --success-grad: linear-gradient(135deg, #6ee7b7 0%, #324e56 100%);
-  --danger-grad: linear-gradient(135deg, #f87171 0%, #7f1d1d 100%);
-
-  --bg-main: #0b0f19;
-  --bg-card: rgba(21, 29, 46, 0.95);
-  --bg-card-hover: #1e293b;
-  --border-color: rgba(255, 255, 255, 0.15);
-
-  --text-main: #f1f5f9;       /* default body on dark — 14.5:1 on #0b0f19 — WCAG AA ✓ */
-  --text-primary: #f1f5f9;
-  --text-secondary: #cbd5e1;
-  --text-muted: #94a3b8;      /* helper text — 5.0:1 on #0b0f19 — WCAG AA ✓ */
-  --text-inverse: #0f172a;    /* text on light surfaces in dark mode */
-  --text-success: #4ade80;    /* ≥4.5:1 on dark bg — WCAG AA ✓ */
-  --text-danger: #f87171;     /* ≥4.5:1 on dark bg — WCAG AA ✓ */
-
-  --hero-bg: linear-gradient(135deg, #0e1719 0%, #1f353b 100%);
-  --hero-border: rgba(160, 200, 209, 0.3);
-  --hero-text: #f8fafc;
-  --hero-subtext: rgba(179, 222, 229, 0.8);
-}
-
-/* Utility class for dark mode toggle (if using .dark-mode) */
+/* =========================================================
+   DARK MODE OVERRIDES
+========================================================= */
+[data-theme="dark"],
 .dark-mode {
-  --primary: #a0c8d1;
-  --bg-main: #121212;
-  --bg-card: rgba(30, 30, 30, 0.95);
-  --text-main: #e5e7eb;
+  --primary: #5EB5C3;
+  --primary-hover: #7DC8D4;
+  --primary-light: rgba(94, 181, 195, 0.14);
+  --primary-dark: #0A181C;
+  --primary-glow: rgba(94, 181, 195, 0.22);
+
+  --secondary: #1E3A42;
+  --secondary-text: #D7EDF1;
+
+  --accent: #FBBF24;
+  --accent-hover: #F59E0B;
+  --accent-soft: rgba(251, 191, 36, 0.15);
+  --accent-text: #FCD34D;
+
+  --success: #34D399;
+  --success-light: rgba(16, 185, 129, 0.15);
+  --success-border: rgba(52, 211, 153, 0.3);
+  --text-success: #4ADE80;
+
+  --warning: #FBBF24;
+  --warning-light: rgba(245, 158, 11, 0.16);
+  --warning-border: rgba(251, 191, 36, 0.32);
+  --text-warning: #FCD34D;
+
+  --danger: #F87171;
+  --danger-light: rgba(239, 68, 68, 0.16);
+  --danger-border: rgba(248, 113, 113, 0.32);
+  --text-danger: #FCA5A5;
+
+  --info: #38BDF8;
+  --info-light: rgba(14, 165, 233, 0.15);
+  --info-border: rgba(56, 189, 248, 0.3);
+  --text-info: #7DD3FC;
+
+  --bg-main: #0B1316;
+  --bg-card: #122026;
+  --bg-card-hover: #182B33;
+  --bg-subtle: #16262D;
+  --bg-input: #0E191E;
+  --border: rgba(186, 220, 227, 0.14);
+  --border-color: rgba(186, 220, 227, 0.14);
+  --border-strong: rgba(186, 220, 227, 0.24);
+
+  --text-main: #F1F5F9;
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --text-inverse: #0B1316;
+
+  --primary-grad: linear-gradient(135deg, #1E4D57 0%, #2C6E7C 100%);
+  --success-grad: linear-gradient(135deg, #059669 0%, #047857 100%);
+  --danger-grad: linear-gradient(135deg, #DC2626 0%, #991B1B 100%);
+  --hero-bg: linear-gradient(135deg, #0E2328 0%, #173B43 55%, #1E4D57 100%);
+  --hero-border: rgba(94, 181, 195, 0.2);
+  --hero-text: #F8FAFC;
+  --hero-subtext: rgba(203, 230, 236, 0.88);
+  --ribbon-bg: linear-gradient(90deg, #C99832 0%, #D99E2B 50%, #E39F24 100%);
+  --ribbon-border: rgba(240, 168, 43, 0.35);
+  --ribbon-text: #102459;
+  --ribbon-subtext: rgba(16, 36, 89, 0.88);
+  --ai-banner-bg: linear-gradient(135deg, #09151B 0%, #0F252C 55%, #092F29 100%);
+  --ai-banner-border: rgba(52, 211, 153, 0.3);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-sm: 0 2px 10px -2px rgba(0, 0, 0, 0.4);
+  --shadow-3d: 0 8px 24px -6px rgba(0, 0, 0, 0.45);
+  --card-shadow: var(--shadow-3d);
+  --shadow-hover: 0 16px 32px -8px rgba(0, 0, 0, 0.6);
+  --hover-shadow: var(--shadow-hover);
 }
 
-/* Global spacing utilities – premium spacing */
+/* Utilities */
 .mt-2 { margin-top: 0.5rem; }
 .mb-2 { margin-bottom: 0.5rem; }
 .mt-4 { margin-top: 1rem; }
@@ -137,15 +193,8 @@
 .px-3 { padding-left: 0.75rem; padding-right: 0.75rem; }
 .py-2 { padding-top: 0.5rem; padding-bottom: 0.5rem; }
 
-/* Typography scaling – ensure crisp headings */
-h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 800; line-height: 1.2; color: var(--text-primary); }
-h2 { font-size: clamp(1.5rem, 4vw, 2.5rem); font-weight: 700; line-height: 1.3; color: var(--text-primary); }
-h3 { font-size: clamp(1.25rem, 3vw, 2rem); font-weight: 600; line-height: 1.4; color: var(--text-primary); }
-
-/* Micro‑animation helper */
-.fade-in { animation: fadeIn 0.4s ease-out forwards; }
-
+.fade-in { animation: fadeIn 0.3s ease-out forwards; }
 @keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
 }

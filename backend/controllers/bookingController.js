@@ -1,1078 +1,1686 @@
-import mongoose from "mongoose";
 import Booking from "../models/Booking.js";
 import Worker from "../models/Worker.js";
 import Transaction from "../models/Transaction.js";
 import User from "../models/User.js";
+import Offer from "../models/Offer.js";
 import ActivityLog from "../models/ActivityLog.js";
 import Notification from "../models/Notification.js";
+import { haversineKm, isValidCoords } from "../utils/geoUtils.js";
+import {
+  getISTDateStr,
+  addDaysToISTDateStr,
+  parseDateToISTDay,
+  parseLegacyExpiryDate,
+  parseBookingDateTimeIST,
+  normalizeBookingSlot,
+  isInstantTimeLabel,
+  isOfferOrPlanActive,
+} from "../utils/dateUtils.js";
+import {
+  isHexObjectId,
+  escapeRegex,
+  parseMoney,
+  cleanStr,
+  computeOfferDiscount,
+  clampPagination,
+} from "../utils/commonUtils.js";
 
-// Parse scheduled date and time into authoritative Date object
-const parseBookingDateTime = (dateStr, timeStr) => {
-  try {
-    if (!dateStr || !timeStr) return null;
-    const parts = timeStr.trim().split(/\s+/);
-    const time = parts[0];
-    const modifier = parts[1] ? parts[1].toUpperCase() : "";
-    let hours = 0;
-    let minutes = 0;
-    if (time.includes(":")) {
-      const [h, m] = time.split(":");
-      hours = parseInt(h, 10);
-      minutes = parseInt(m, 10) || 0;
-    } else {
-      hours = parseInt(time, 10);
-      minutes = 0;
-    }
-    if (isNaN(hours)) return null;
-    
-    if (modifier === "PM" && hours < 12) hours += 12;
-    if (modifier === "AM" && hours === 12) hours = 0;
-    
-    return new Date(`${dateStr}T${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:00`);
-  } catch (err) {
-    return null;
-  }
+const ACTIVE_SLOT_STATUSES = [
+  "Pending",
+  "Upcoming",
+  "Accepted",
+  "On the Way",
+  "Started",
+  "Cancellation Pending",
+];
+
+const WORKER_TRANSITIONS = {
+  Pending: new Set(["Accepted", "Rejected"]),
+  Upcoming: new Set(["Accepted", "Rejected"]),
+  Accepted: new Set(["On the Way", "Started"]),
+  "On the Way": new Set(["Started"]),
+  Started: new Set(["Completed"]),
 };
 
-const isInstantBooking = (booking) => {
-  if (booking.time && (booking.time.includes("Instant") || booking.time.includes("Emergency"))) {
-    return true;
+const ADMIN_ALLOWED_PATCH_STATUSES = new Set([
+  "Pending",
+  "Upcoming",
+  "Accepted",
+  "On the Way",
+  "Started",
+  "Completed",
+  "Rejected",
+  "Cancelled",
+]);
+
+function isBookingPaidForRefund(booking) {
+  // Legacy records lack paymentStatus — keep them refundable for backward compatibility.
+  return booking?.paymentStatus !== "Unpaid";
+}
+
+function computeDistanceFee(distanceKm) {
+  if (!Number.isFinite(distanceKm) || distanceKm <= 5) return 0;
+  if (distanceKm > 33) return 350;
+  if (distanceKm > 25) return 220;
+  if (distanceKm > 13) return 120;
+  return 50;
+}
+
+async function resolveWorkerForUser(user) {
+  if (!user) return null;
+  if (user.workerProfileId && isHexObjectId(String(user.workerProfileId))) {
+    const byProfile = await Worker.findById(user.workerProfileId).lean();
+    if (byProfile) return byProfile;
   }
-  const createdTime = new Date(booking.createdAt || new Date());
-  const scheduledDateTime = parseBookingDateTime(booking.date, booking.time);
-  if (scheduledDateTime && !isNaN(scheduledDateTime.getTime())) {
-    const timeGapMinutes = (scheduledDateTime - createdTime) / 60000;
-    if (timeGapMinutes <= 60) {
+  if (user.email) {
+    return Worker.findOne({ email: new RegExp(`^${escapeRegex(user.email)}$`, "i") }).lean();
+  }
+  return null;
+}
+
+async function resolveWorkerUser(worker) {
+  if (!worker) return null;
+  const orConditions = [{ workerProfileId: worker._id }];
+  if (worker.email) {
+    orConditions.push({ email: new RegExp(`^${escapeRegex(worker.email)}$`, "i") });
+  }
+  return User.findOne({ $or: orConditions }).select("_id email name").lean();
+}
+
+async function safeNotify(payload) {
+  if (payload.role !== "admin" && (!payload.user_id || String(payload.user_id).trim() === "")) {
+    return; // Never accidentally broadcast a private notification to every user
+  }
+  try {
+    await Notification.create(payload);
+  } catch (err) {
+    console.warn("[Booking Notify] Failed:", err.message);
+  }
+}
+
+async function safeLogActivity(payload) {
+  try {
+    await ActivityLog.create(payload);
+  } catch (err) {
+    console.warn("[Booking ActivityLog] Failed:", err.message);
+  }
+}
+
+function isInstantBooking(booking) {
+  if (isInstantTimeLabel(booking?.time)) return true;
+  if (!booking?.createdAt) return false;
+  const createdTime = new Date(booking.createdAt);
+  if (Number.isNaN(createdTime.getTime())) return false;
+  const scheduledDateTime = parseBookingDateTimeIST(booking.date, booking.time, booking.scheduledAt);
+  if (scheduledDateTime && !Number.isNaN(scheduledDateTime.getTime())) {
+    const timeGapMinutes = (scheduledDateTime.getTime() - createdTime.getTime()) / 60000;
+    if (timeGapMinutes >= -15 && timeGapMinutes <= 60) {
       return true;
     }
   }
   return false;
-};
+}
 
-const validateCancellationTime = (booking) => {
+function validateCancellationTime(booking, actor = "customer") {
   const now = new Date();
-  const createdTime = new Date(booking.createdAt || now);
-  const scheduledDateTime = parseBookingDateTime(booking.date, booking.time);
   const isInstant = isInstantBooking(booking);
-  
+
   if (isInstant) {
-    // ⚡ Instant Booking: Allowed ONLY within 5 minutes of creation
-    const elapsedMinutes = (now - createdTime) / 60000;
-    if (elapsedMinutes > 5) {
+    if (!booking.createdAt) {
       return {
         allowed: false,
-        error: "CRITICAL: Instant orders can only be cancelled or rejected within 5 minutes of booking creation."
+        error: "Unable to verify creation timestamp for instant booking. Please request admin assistance.",
       };
     }
-  } else {
-    if (!scheduledDateTime || isNaN(scheduledDateTime.getTime())) {
-      // If we can't parse the scheduled time, default to allowing it
-      return { allowed: true };
-    }
-    // 📅 Normal Booking: Allowed ONLY before 1 hour of scheduled time
-    const minutesBeforeScheduled = (scheduledDateTime - now) / 60000;
-    if (minutesBeforeScheduled < 60) {
+    const createdTime = new Date(booking.createdAt);
+    if (Number.isNaN(createdTime.getTime())) {
       return {
         allowed: false,
-        error: "CRITICAL: Scheduled orders can only be cancelled or rejected at least 1 hour prior to the scheduled service time."
+        error: "Invalid booking timestamp. Please request admin assistance.",
       };
     }
+    const elapsedMinutes = (now.getTime() - createdTime.getTime()) / 60000;
+    // Allow workers to reject pending instant jobs within the 20m acceptance window; customers have 5m
+    const limitMinutes = actor === "worker" && ["Pending", "Upcoming"].includes(booking.status) ? 20 : 5;
+    if (elapsedMinutes < 0 || elapsedMinutes > limitMinutes) {
+      return {
+        allowed: false,
+        error: `Instant orders can only be cancelled or rejected within ${limitMinutes} minutes of booking creation.`,
+      };
+    }
+    return { allowed: true };
   }
 
+  const scheduledDateTime = parseBookingDateTimeIST(booking.date, booking.time, booking.scheduledAt);
+  if (!scheduledDateTime || Number.isNaN(scheduledDateTime.getTime())) {
+    // Fail closed for unparseable scheduled times unless actor is admin
+    if (actor === "admin") return { allowed: true };
+    return {
+      allowed: false,
+      error: "Booking schedule could not be verified automatically. Please contact support for cancellation.",
+    };
+  }
+
+  const minutesBeforeScheduled = (scheduledDateTime.getTime() - now.getTime()) / 60000;
+  if (minutesBeforeScheduled < 60) {
+    return {
+      allowed: false,
+      error: "Scheduled orders can only be cancelled or rejected at least 1 hour prior to the scheduled service time.",
+    };
+  }
   return { allowed: true };
+}
+
+function hasActiveUserSubscription(userDoc, now = new Date()) {
+  if (!userDoc || !Array.isArray(userDoc.subscriptions)) return false;
+  return userDoc.subscriptions.some((sub) => {
+    if (!sub || String(sub.status || "").trim().toLowerCase() !== "active") return false;
+    const exp = parseLegacyExpiryDate(sub.expiryDate ?? sub.endDate);
+    // Treat missing legacy expiry as active only if status is Active; valid dates must be in the future
+    return exp === null || exp.getTime() > now.getTime();
+  });
+}
+
+async function checkSlotConflict(workerId, normalizedSlot, excludeBookingId = null) {
+  const activeQuery = {
+    worker_id: workerId,
+    status: { $in: ACTIVE_SLOT_STATUSES },
+    ...(excludeBookingId ? { _id: { $ne: excludeBookingId } } : {}),
+  };
+
+  if (normalizedSlot.isInstant) {
+    const existingActive = await Booking.find(activeQuery)
+      .select("_id date time scheduledAt createdAt status")
+      .lean();
+    const nowMs = normalizedSlot.scheduledAt.getTime();
+    for (const b of existingActive) {
+      if (isInstantTimeLabel(b.time)) {
+        const bDay = parseDateToISTDay(b.date);
+        if (bDay === normalizedSlot.date) return true;
+      }
+      const bSched = parseBookingDateTimeIST(b.date, b.time, b.scheduledAt);
+      if (bSched) {
+        const diffMin = (bSched.getTime() - nowMs) / 60000;
+        if (diffMin >= -15 && diffMin <= 60) return true;
+      }
+    }
+    return false;
+  }
+
+  // Exact canonical slotKey match (new bookings) OR overlapping legacy date+time (±59 min)
+  const exactKeyMatch = await Booking.findOne({
+    ...activeQuery,
+    slotKey: normalizedSlot.slotKey,
+  }).select("_id").lean();
+  if (exactKeyMatch) return true;
+
+  const sameDayBookings = await Booking.find({
+    ...activeQuery,
+    date: normalizedSlot.date,
+  }).select("_id date time scheduledAt createdAt").lean();
+
+  const targetMs = normalizedSlot.scheduledAt.getTime();
+  for (const b of sameDayBookings) {
+    const bNorm = normalizeBookingSlot(b.date, b.time, b.createdAt ? new Date(b.createdAt) : new Date());
+    if (bNorm && bNorm.slotKey === normalizedSlot.slotKey) return true;
+    const bSched = isInstantTimeLabel(b.time)
+      ? (b.scheduledAt ? new Date(b.scheduledAt) : (b.createdAt ? new Date(b.createdAt) : null))
+      : parseBookingDateTimeIST(b.date, b.time, b.scheduledAt);
+    if (bSched && !Number.isNaN(bSched.getTime())) {
+      if (Math.abs(bSched.getTime() - targetMs) < 60 * 60 * 1000) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Sanitized worker slot availability endpoint (no customer PII!).
+ */
+export const getWorkerAvailability = async (req, res) => {
+  try {
+    const workerId = typeof req.query.worker_id === "string" ? req.query.worker_id.trim() : "";
+    if (!workerId || !isHexObjectId(workerId)) {
+      return res.status(400).json({ error: "Valid worker_id is required." });
+    }
+    const filter = {
+      worker_id: workerId,
+      status: { $in: ACTIVE_SLOT_STATUSES },
+    };
+    if (typeof req.query.date === "string" && req.query.date.trim()) {
+      const normalizedDate = parseDateToISTDay(req.query.date);
+      if (normalizedDate && normalizedDate !== "invalid") {
+        filter.date = normalizedDate;
+      }
+    }
+    const slots = await Booking.find(filter)
+      .select("date time status slotKey scheduledAt")
+      .limit(200)
+      .lean();
+    return res.status(200).json(slots);
+  } catch (error) {
+    console.error("[getWorkerAvailability] Error:", error.message);
+    return res.status(500).json({ error: "Failed to check availability." });
+  }
 };
 
 export const createBooking = async (req, res) => {
-  try {
-    const { worker_id, date, time, customer_id, address, service, price } = req.body;
+  let debitedAmount = 0;
+  let debitedUserId = null;
 
-    // Validate required fields
-    if (!worker_id || !date || !time || !customer_id) {
+  try {
+    const customerId = req.user._id.toString();
+    const customerName = req.user.name || "Active Client";
+
+    const idempotencyKey = cleanStr(req.headers["idempotency-key"] || req.body.idempotencyKey, 120) || undefined;
+    if (idempotencyKey) {
+      const existing = await Booking.findOne({ idempotencyKey }).lean();
+      if (existing) {
+        if (existing.customer_id !== customerId && req.user.role !== "admin") {
+          return res.status(409).json({ success: false, error: "Idempotency key already used." });
+        }
+        return res.status(200).json({ success: true, booking: existing, duplicate: true });
+      }
+    }
+
+    const workerId = typeof req.body.worker_id === "string" ? req.body.worker_id.trim() : "";
+    const rawDate = typeof req.body.date === "string" ? req.body.date.trim() : "";
+    const rawTime = typeof req.body.time === "string" ? req.body.time.trim() : "";
+    const rawAddress = cleanStr(req.body.address, 400);
+    const couponCode = cleanStr(req.body.couponCode, 40).toUpperCase();
+    const isEmergency = Boolean(req.body.isEmergency) || isInstantTimeLabel(rawTime);
+    const paymentMethod = cleanStr(req.body.paymentMethod, 40) || "Wallet";
+
+    if (!workerId || !isHexObjectId(workerId)) {
+      return res.status(400).json({ success: false, error: "A valid worker_id is required." });
+    }
+    if (!rawTime) {
+      return res.status(400).json({ success: false, error: "Booking time slot is required." });
+    }
+    if (paymentMethod !== "Wallet") {
       return res.status(400).json({
         success: false,
-        error: "Missing required booking fields: worker_id, date, time, and customer_id are all required."
+        error: "Direct online UPI/Card payment verification is not enabled yet. Please pay securely with your Workzy Wallet balance.",
       });
     }
-    if (!service) {
-      return res.status(400).json({ success: false, error: "Service type is required." });
+
+    // 1. Validate Worker existence, Active status & prevent self-booking
+    const worker = await Worker.findById(workerId).lean();
+    if (!worker) {
+      return res.status(404).json({ success: false, error: "Selected professional was not found." });
     }
-    if (price === undefined || price === null || isNaN(price) || Number(price) <= 0) {
-      return res.status(400).json({ success: false, error: "A valid service price is required." });
+    if (typeof worker.status === "string" && worker.status.trim().toLowerCase() !== "active") {
+      return res.status(400).json({ success: false, error: "This professional is currently unavailable for new bookings." });
+    }
+    if (
+      (req.user.workerProfileId && req.user.workerProfileId.toString() === worker._id.toString()) ||
+      (worker.email && req.user.email && worker.email.toLowerCase() === req.user.email.toLowerCase())
+    ) {
+      return res.status(400).json({ success: false, error: "You cannot book your own service profile." });
     }
 
-    // 🛡️ 9-DAY SCHEDULING LOCK: Enforce strictly up to 9 days advance booking
-    if (date && !time?.includes("Instant") && !time?.includes("Emergency")) {
-      const todayDate = new Date();
-      todayDate.setHours(0, 0, 0, 0);
-      const maxDate = new Date(todayDate);
-      maxDate.setDate(maxDate.getDate() + 9);
+    // 2. Validate & normalize date/time strictly in IST (+05:30)
+    const now = new Date();
+    const normalizedSlot = normalizeBookingSlot(rawDate, rawTime, now);
+    if (!normalizedSlot) {
+      return res.status(400).json({ success: false, error: "Invalid booking date or time slot format." });
+    }
 
-      const targetDate = new Date(`${date}T00:00:00`);
-      if (targetDate > maxDate) {
+    const todayIST = getISTDateStr(now);
+    const maxDateIST = addDaysToISTDateStr(todayIST, 9);
+
+    if (!normalizedSlot.isInstant) {
+      if (normalizedSlot.date < todayIST) {
+        return res.status(400).json({ success: false, error: "Cannot book a date in the past." });
+      }
+      if (maxDateIST && normalizedSlot.date > maxDateIST) {
         return res.status(400).json({
           success: false,
-          error: "Advance service scheduling is strictly limited to 9 days into the future. Please choose a date within the next 9 days."
+          error: "Advance service scheduling is strictly limited to 9 days into the future.",
         });
       }
-    }
-
-    // 🛡️ DOUBLE-BOOKING PREVENTION: Check if this worker already has an active booking at the same date+time
-    if (worker_id && date && time) {
-      const conflictingBooking = await Booking.findOne({
-        worker_id,
-        date,
-        time,
-        status: { $nin: ["Cancelled", "Rejected", "Refund Declined"] }
-      }).lean();
-
-      if (conflictingBooking) {
-        return res.status(409).json({
+      if (normalizedSlot.scheduledAt.getTime() <= now.getTime()) {
+        return res.status(400).json({
           success: false,
-          error: "This worker is already booked for the selected date and time slot. Please choose a different time or another professional."
+          error: "Selected time slot has already passed. Please choose an upcoming time slot.",
         });
       }
     }
 
-    // 🛡️ SAME-USER DUPLICATE PREVENTION: Prevent the same customer from booking the same worker at the same time
-    if (customer_id && worker_id && date && time) {
-      const duplicateBooking = await Booking.findOne({
-        customer_id,
-        worker_id,
-        date,
-        time,
-        status: { $nin: ["Cancelled", "Rejected", "Refund Declined"] }
-      }).lean();
+    // 3. Check double-booking / overlap conflict BEFORE charging wallet
+    const hasConflict = await checkSlotConflict(workerId, normalizedSlot);
+    if (hasConflict) {
+      return res.status(409).json({
+        success: false,
+        error: "This worker is already booked for the selected date and time slot. Please choose a different time or another professional.",
+      });
+    }
 
-      if (duplicateBooking) {
-        return res.status(409).json({
-          success: false,
-          error: "You have already booked this worker for the selected date and time slot."
+    // 4. Authoritative server-side pricing (NEVER trust client price/discount/originalPrice!)
+    const basePrice = parseMoney(worker.price);
+    if (!Number.isFinite(basePrice) || basePrice <= 0) {
+      return res.status(500).json({ success: false, error: "Invalid worker pricing configuration." });
+    }
+
+    let distanceKm = 0;
+    const uLat = req.body.userLat !== undefined ? Number(req.body.userLat) : NaN;
+    const uLng = req.body.userLng !== undefined ? Number(req.body.userLng) : NaN;
+    if (isValidCoords(uLat, uLng) && isValidCoords(worker.lat, worker.lon)) {
+      const d = haversineKm(uLat, uLng, worker.lat, worker.lon);
+      if (d !== null) distanceKm = d;
+    }
+    const distanceFee = computeDistanceFee(distanceKm);
+    const emergencyFee = isEmergency ? 150 : 0;
+    const rawSubTotal = Math.round((basePrice + distanceFee + emergencyFee) * 100) / 100;
+
+    // Subscription benefit verified from DB (waives basePrice only if user truly has an active subscription)
+    const userDoc = await User.findById(req.user._id).select("walletBalance subscriptions city").lean();
+    if (!userDoc) {
+      return res.status(401).json({ success: false, error: "User account not found." });
+    }
+    const planDiscount = hasActiveUserSubscription(userDoc, now) ? basePrice : 0;
+    const payableAfterPlan = Math.max(0, Math.round((rawSubTotal - planDiscount) * 100) / 100);
+
+    // Server-side coupon validation (single coupon, applied ONLY to remaining payable amount — no double-dipping!)
+    let discountAmount = 0;
+    let appliedCode = "";
+    if (couponCode) {
+      const offer = await Offer.findOne({ code: new RegExp(`^${escapeRegex(couponCode)}$`, "i") }).lean();
+      if (!offer || !isOfferOrPlanActive(offer, todayIST)) {
+        return res.status(400).json({ success: false, error: `Coupon "${couponCode}" is invalid or expired.` });
+      }
+      const calc = computeOfferDiscount(offer, payableAfterPlan, {
+        service: worker.service,
+        city: userDoc.city || worker.city,
+      });
+      if (!calc.valid) {
+        return res.status(400).json({ success: false, error: calc.reason });
+      }
+      if (typeof offer.limitPerUser === "number" && offer.limitPerUser > 0) {
+        const usedCount = await Booking.countDocuments({
+          customer_id: customerId,
+          couponCode: new RegExp(`^${escapeRegex(offer.code)}$`, "i"),
+          status: { $nin: ["Cancelled", "Rejected"] },
         });
-      }
-    }
-
-    // Dynamically resolve worker's real address if no address is provided or if it's the default
-    if (worker_id && (!address || address === "Pending Dispatch Location" || address === "Kakinada Main Road, 533001" || address.trim() === "")) {
-      const worker = await Worker.findById(worker_id);
-      if (worker) {
-        req.body.address = `${worker.location || "Central Area"}, ${worker.city}`;
-      }
-    }
-
-    const booking = await Booking.create(req.body);
-    
-    // Log the booking creation event
-    await ActivityLog.create({
-      user_id: booking.customer_id,
-      email: req.headers["x-user-email"] || booking.customer_name + "@workzy.com",
-      role: "user",
-      action: "BOOKING_CREATED",
-      device: req.headers["user-agent"] || "Generic Web Client",
-      ip: req.ip || "127.0.0.1",
-      city: "Kakinada"
-    });
-
-    // 1. Create notification for Customer (user)
-    await Notification.create({
-      role: "user",
-      user_id: booking.customer_id,
-      title: "📅 Booking Request Submitted",
-      message: `Your booking request for ${booking.service} has been submitted successfully and is pending acceptance.`,
-      type: "success",
-      is_read: false
-    });
-
-    // 2. Create notification for Worker (worker)
-    try {
-      const worker = await Worker.findById(booking.worker_id);
-      if (worker) {
-        const workerUser = await User.findOne({ email: worker.email });
-        if (workerUser) {
-          await Notification.create({
-            role: "worker",
-            user_id: workerUser._id.toString(),
-            title: "📅 New Job Request",
-            message: `You have a new booking request for ${booking.service} from ${booking.customer_name} on ${booking.date} at ${booking.time}.`,
-            type: "info",
-            is_read: false
+        if (usedCount >= offer.limitPerUser) {
+          return res.status(400).json({
+            success: false,
+            error: `Coupon "${offer.code}" usage limit (${offer.limitPerUser}) has been reached for your account.`,
           });
         }
       }
-    } catch (err) {
-      console.error("Error creating booking notification for worker:", err);
+      discountAmount = calc.discountAmount;
+      appliedCode = offer.code;
     }
 
-    res.status(201).json({ success: true, booking });
+    const finalPrice = Math.max(0, Math.round((payableAfterPlan - discountAmount) * 100) / 100);
+    const totalDiscountRecorded = Math.round((planDiscount + discountAmount) * 100) / 100;
+
+    // 5. Atomic wallet debit (only if finalPrice > 0)
+    let updatedBalance = typeof userDoc.walletBalance === "number" ? userDoc.walletBalance : 0;
+    if (finalPrice > 0) {
+      const debited = await User.findOneAndUpdate(
+        { _id: req.user._id, walletBalance: { $type: "number", $gte: finalPrice } },
+        { $inc: { walletBalance: -finalPrice } },
+        { returnDocument: "after" }
+      ).select("walletBalance");
+
+      if (!debited) {
+        return res.status(400).json({
+          success: false,
+          error: `Insufficient wallet balance. Required: ₹${finalPrice}, Available: ₹${updatedBalance}.`,
+        });
+      }
+      debitedAmount = finalPrice;
+      debitedUserId = req.user._id;
+      updatedBalance = debited.walletBalance;
+    }
+
+    // 6. Create booking atomically with explicit allowlist (force status: "Pending")
+    const finalAddress =
+      !rawAddress || rawAddress === "Pending Dispatch Location" || rawAddress === "Kakinada Main Road, 533001"
+        ? `${worker.location || "Central Area"}, ${worker.city || "Kakinada"}`
+        : rawAddress;
+
+    const booking = await Booking.create({
+      customer_id: customerId,
+      customer_name: customerName,
+      worker_id: worker._id.toString(),
+      date: normalizedSlot.date,
+      time: normalizedSlot.time,
+      slotKey: normalizedSlot.slotKey,
+      scheduledAt: normalizedSlot.scheduledAt,
+      service: worker.service,
+      price: finalPrice,
+      originalPrice: rawSubTotal,
+      couponCode: appliedCode,
+      discountAmount: totalDiscountRecorded,
+      address: finalAddress,
+      status: "Pending",
+      paymentStatus: "Paid",
+      paymentMethod: "Wallet",
+      refunded: false,
+      escrowReleased: false,
+      rescheduleCount: 0,
+      idempotencyKey,
+    });
+
+    // Once booking is committed, clear rollback marker
+    debitedAmount = 0;
+    debitedUserId = null;
+
+    // 7. Record authoritative Transaction ledger entry
+    if (finalPrice > 0) {
+      await Transaction.create({
+        customer: customerName,
+        customer_id: customerId,
+        worker: worker.name,
+        worker_id: worker._id.toString(),
+        booking_id: booking._id.toString(),
+        service: booking.service,
+        amount: finalPrice,
+        status: "Paid",
+        method: "Wallet",
+      }).catch((err) => console.error("[createBooking] Transaction log failed:", err.message));
+    }
+
+    // 8. Non-blocking ActivityLog & Notifications
+    await safeLogActivity({
+      user_id: customerId,
+      email: req.user.email || "",
+      role: "user",
+      action: "BOOKING_CREATED",
+      device: cleanStr(req.headers["user-agent"] || "Generic Web Client", 250),
+      ip: req.ip || "unknown",
+      city: userDoc.city || worker.city || "Unknown",
+    });
+
+    await safeNotify({
+      role: "user",
+      user_id: customerId,
+      title: "📅 Booking Request Submitted",
+      message: `Your booking request for ${booking.service} on ${booking.date} at ${booking.time} has been submitted and is pending acceptance.`,
+      type: "success",
+      is_read: false,
+    });
+
+    const workerUser = await resolveWorkerUser(worker);
+    if (workerUser) {
+      await safeNotify({
+        role: "worker",
+        user_id: workerUser._id.toString(),
+        title: "📅 New Job Request",
+        message: `You have a new booking request for ${booking.service} from ${customerName} on ${booking.date} at ${booking.time}.`,
+        type: "info",
+        is_read: false,
+      });
+    }
+
+    return res.status(201).json({ success: true, booking, walletBalance: updatedBalance });
   } catch (error) {
-    res.status(400).json({ success: false, error: error.message });
+    // Compensate-refund wallet debit if booking insert failed (e.g., E11000 slot race!)
+    if (debitedAmount > 0 && debitedUserId) {
+      await User.findByIdAndUpdate(debitedUserId, { $inc: { walletBalance: debitedAmount } }).catch((err) =>
+        console.error("[createBooking] CRITICAL compensation refund failed:", err.message)
+      );
+    }
+    if (error?.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        error: "This worker was just booked for that slot. Please choose another time.",
+      });
+    }
+    console.error("[createBooking] Error:", error.message);
+    return res.status(500).json({ success: false, error: "Failed to create booking. Please try again." });
   }
 };
 
 export const getBookings = async (req, res) => {
   try {
-    const filter = {};
-    if (req.query.customer_id) filter.customer_id = req.query.customer_id;
-    if (req.query.worker_id) filter.worker_id = req.query.worker_id;
+    const { limit, skip } = clampPagination(req.query.page, req.query.limit, 200, 500);
+    const isAdmin = req.user?.role === "admin";
+    const uid = req.user._id.toString();
+    let filter = {};
 
-    const bookings = await Booking.find(filter).sort({ createdAt: -1 }).lean();
+    if (isAdmin) {
+      if (typeof req.query.customer_id === "string" && req.query.customer_id.trim()) {
+        filter.customer_id = req.query.customer_id.trim();
+      }
+      if (typeof req.query.worker_id === "string" && req.query.worker_id.trim()) {
+        filter.worker_id = req.query.worker_id.trim();
+      }
+    } else {
+      const ownedWorker = (req.user.role === "worker" || req.user.isWorker === true)
+        ? await resolveWorkerForUser(req.user)
+        : null;
+      const ownedWorkerId = ownedWorker ? ownedWorker._id.toString() : null;
 
-    // Batch-load all referenced workers and customers in 2 queries instead of N*2
-    const workerIds = [...new Set(bookings.map(b => b.worker_id).filter(Boolean))];
-    const customerIds = [...new Set(bookings.map(b => b.customer_id).filter(Boolean))];
+      const reqCustId = typeof req.query.customer_id === "string" ? req.query.customer_id.trim() : "";
+      const reqWorkerId = typeof req.query.worker_id === "string" ? req.query.worker_id.trim() : "";
+
+      if (reqWorkerId) {
+        if (ownedWorkerId && reqWorkerId === ownedWorkerId) {
+          filter.worker_id = ownedWorkerId;
+        } else {
+          return res.status(403).json({ error: "Access denied. Use /api/bookings/availability for slot checks." });
+        }
+      } else if (reqCustId) {
+        if (reqCustId === uid) {
+          filter.customer_id = uid;
+        } else {
+          return res.status(403).json({ error: "Access denied." });
+        }
+      } else {
+        const orConds = [{ customer_id: uid }];
+        if (ownedWorkerId) orConds.push({ worker_id: ownedWorkerId });
+        filter = { $or: orConds };
+      }
+    }
+
+    const bookings = await Booking.find(filter)
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit)
+      .lean();
+
+    // Filter strictly to valid 24-hex ObjectIds so one legacy string ID never crashes $in!
+    const workerIds = [...new Set(bookings.map((b) => String(b.worker_id || "")).filter(isHexObjectId))];
+    const customerIds = [...new Set(bookings.map((b) => String(b.customer_id || "")).filter(isHexObjectId))];
 
     const [workers, customers] = await Promise.all([
-      workerIds.length > 0
-        ? Worker.find({ _id: { $in: workerIds } }).select("_id name").lean()
-        : [],
+      workerIds.length > 0 ? Worker.find({ _id: { $in: workerIds } }).select("_id name").lean() : [],
       customerIds.length > 0
-        ? User.find({ _id: { $in: customerIds } }).select("_id email phone city walletBalance").lean()
-        : []
+        ? User.find({ _id: { $in: customerIds } })
+            .select(isAdmin ? "_id email phone city walletBalance" : "_id phone city email")
+            .lean()
+        : [],
     ]);
 
-    // Build lookup maps for O(1) access
-    const workerMap = new Map(workers.map(w => [w._id.toString(), w]));
-    const customerMap = new Map(customers.map(c => [c._id.toString(), c]));
+    const workerMap = new Map(workers.map((w) => [w._id.toString(), w]));
+    const customerMap = new Map(customers.map((c) => [c._id.toString(), c]));
 
-    const populatedBookings = bookings.map(b => {
-      if (b.worker_id) {
-        const w = workerMap.get(b.worker_id.toString());
-        if (w) {
-          b.workerName = w.name;
-          b.worker_name = w.name;
-        }
+    const populatedBookings = bookings.map((b) => {
+      const w = b.worker_id ? workerMap.get(String(b.worker_id)) : null;
+      if (w) {
+        b.workerName = w.name;
+        b.worker_name = w.name;
       }
-      if (b.customer_id) {
-        const c = customerMap.get(b.customer_id.toString());
-        if (c) {
+      const c = b.customer_id ? customerMap.get(String(b.customer_id)) : null;
+      if (c) {
+        b.customerCity = c.city;
+        if (isAdmin) {
           b.customerEmail = c.email;
           b.customerPhone = c.phone;
-          b.customerCity = c.city;
           b.customerWallet = c.walletBalance;
+        } else if (String(b.customer_id) === uid) {
+          b.customerEmail = c.email;
+          b.customerPhone = c.phone;
+        } else {
+          // Assigned worker sees phone/city for dispatch, never customer wallet or email
+          b.customerPhone = c.phone;
         }
       }
       return b;
     });
 
-    res.status(200).json(populatedBookings);
+    return res.status(200).json(populatedBookings);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[getBookings] Error:", error.message);
+    return res.status(500).json({ error: "Failed to load bookings." });
   }
 };
 
 export const updateBookingStatus = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
-    if (!booking) {
+    if (!isHexObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+    const newStatus = cleanStr(req.body.status, 40);
+    const rejectReason = cleanStr(req.body.rejectReason, 300);
+
+    if (!newStatus) {
+      return res.status(400).json({ error: "Status is required." });
+    }
+
+    const existing = await Booking.findById(req.params.id).lean();
+    if (!existing) {
       return res.status(404).json({ error: "Booking not found" });
     }
 
-    // If the status is changing to Cancelled, apply time checks!
-    if (req.body.status === "Cancelled") {
-      const timeCheck = validateCancellationTime(booking);
-      if (!timeCheck.allowed) {
-        return res.status(400).json({ error: timeCheck.error });
-      }
-    }
+    const isAdmin = req.user.role === "admin";
+    const ownedWorker = !isAdmin ? await resolveWorkerForUser(req.user) : null;
+    const isAssignedWorker = Boolean(ownedWorker && existing.worker_id === ownedWorker._id.toString());
 
-    if (req.body.status === "Rejected") {
-      const timeCheck = validateCancellationTime(booking);
-      if (!timeCheck.allowed) {
-        return res.status(400).json({ error: timeCheck.error });
-      }
-    }
-
-    booking.status = req.body.status;
-    if (req.body.status === "Rejected") {
-      booking.rejectReason = req.body.reason || "Schedule Conflict";
-    }
-    await booking.save();
-
-    if (booking.status === "Cancelled") {
-      const customer = await User.findById(booking.customer_id);
-      if (customer) {
-        customer.walletBalance = (customer.walletBalance || 0) + booking.price;
-        await customer.save();
-
-        await Transaction.create({
-          customer: booking.customer_name,
-          worker: "System Refund",
-          service: `Refund (Cancelled): ${booking.service}`,
-          amount: booking.price,
-          status: "Refunded",
-          method: "Wallet Topup"
-        });
-      }
-    }
-
-    if (booking.status === "Rejected") {
-      const customer = await User.findById(booking.customer_id);
-      if (customer) {
-        customer.walletBalance = (customer.walletBalance || 0) + booking.price;
-        await customer.save();
-
-        await Transaction.create({
-          customer: booking.customer_name,
-          worker: "System Refund",
-          service: `Refund (Rejected - ${booking.rejectReason}): ${booking.service}`,
-          amount: booking.price,
-          status: "Refunded",
-          method: "Wallet Topup"
-        });
-      }
-      
-      await ActivityLog.create({
-        user_id: booking.worker_id,
-        email: req.headers["x-user-email"] || "worker@workzy.com",
-        role: "worker",
-        action: "BOOKING_REJECTED",
-        device: req.headers["user-agent"] || "Worker Dashboard",
-        ip: req.ip || "127.0.0.1",
-        city: "System"
+    if (!isAdmin && !isAssignedWorker) {
+      return res.status(403).json({
+        error: "Access denied. Customers must use /cancel or /reschedule endpoints.",
       });
     }
 
-    if (booking) {
-      // Notify customer (user) of status update
-      let statusTitle = "📅 Booking Update";
-      let statusMsg = `Your booking for ${booking.service} has been updated to "${booking.status}".`;
-      let notifyType = "info";
-
-      if (booking.status === "Accepted") {
-        statusTitle = "✅ Booking Accepted!";
-        statusMsg = `Your booking request for ${booking.service} has been accepted by the service provider!`;
-        notifyType = "success";
-      } else if (booking.status === "On the Way") {
-        statusTitle = "🚚 Provider On the Way";
-        statusMsg = `Your service provider for ${booking.service} is on the way to your location.`;
-        notifyType = "info";
-      } else if (booking.status === "Started") {
-        statusTitle = "⚡ Service Started";
-        statusMsg = `The job for your ${booking.service} booking has officially started.`;
-        notifyType = "info";
-      } else if (booking.status === "Completed") {
-        statusTitle = "🎉 Service Completed";
-        statusMsg = `Your ${booking.service} booking has been completed. Please review the details.`;
-        notifyType = "success";
-      } else if (booking.status === "Cancelled") {
-        statusTitle = "❌ Booking Cancelled";
-        statusMsg = `Your booking request for ${booking.service} has been cancelled.`;
-        notifyType = "warning";
-      } else if (booking.status === "Rejected") {
-        statusTitle = "❌ Booking Rejected & Refunded";
-        statusMsg = `Your booking request for ${booking.service} was rejected by the provider due to: "${booking.rejectReason}". A full refund of ₹${booking.price} has been credited back to your wallet.`;
-        notifyType = "warning";
+    // Validate role-based transition
+    if (isAdmin) {
+      if (!ADMIN_ALLOWED_PATCH_STATUSES.has(newStatus)) {
+        return res.status(400).json({ error: `Status "${newStatus}" cannot be set directly.` });
       }
-
-      await Notification.create({
-        role: "user",
-        user_id: booking.customer_id,
-        title: statusTitle,
-        message: statusMsg,
-        type: notifyType,
-        is_read: false
-      });
-
-      // Also notify worker of their own action success
-      try {
-        const worker = await Worker.findById(booking.worker_id);
-        if (worker) {
-          const workerUser = await User.findOne({ email: worker.email });
-          if (workerUser) {
-            await Notification.create({
-              role: "worker",
-              user_id: workerUser._id.toString(),
-              title: `✅ Status Updated: ${booking.status}`,
-              message: `You successfully updated booking status for ${booking.service} to "${booking.status}".`,
-              type: "info",
-              is_read: false
-            });
-          }
+      if (["Paid Out", "Escrow Declined", "Refund Declined"].includes(newStatus)) {
+        return res.status(400).json({ error: "Use dedicated escrow/refund endpoints for financial transitions." });
+      }
+    } else {
+      const allowedNext = WORKER_TRANSITIONS[existing.status];
+      if (!allowedNext || !allowedNext.has(newStatus)) {
+        return res.status(400).json({
+          error: `Cannot transition booking from "${existing.status}" to "${newStatus}".`,
+        });
+      }
+      if (newStatus === "Rejected") {
+        const check = validateCancellationTime(existing, "worker");
+        if (!check.allowed) {
+          return res.status(400).json({ error: check.error });
         }
-      } catch (err) {
-        console.error("Error creating status update notification for worker:", err);
       }
     }
 
-    res.status(200).json({ success: true, updated: booking });
+    const isRefundTransition = newStatus === "Cancelled" || newStatus === "Rejected";
+    const now = new Date();
+    const setFields = { status: newStatus };
+    if (newStatus === "Accepted") setFields.acceptedAt = now;
+    if (newStatus === "Started") setFields.startedAt = now;
+    if (newStatus === "Completed") setFields.completedAt = now;
+    if (rejectReason && newStatus === "Rejected") setFields.rejectReason = rejectReason;
+    if (isRefundTransition) {
+      setFields.refunded = true;
+      setFields.refundedAt = now;
+      setFields.refundProcessedBy = req.user._id.toString();
+    }
+
+    const atomicFilter = {
+      _id: req.params.id,
+      status: existing.status,
+      ...(isRefundTransition ? { refunded: { $ne: true } } : {}),
+    };
+
+    const updated = await Booking.findOneAndUpdate(
+      atomicFilter,
+      { $set: setFields },
+      { returnDocument: "after" }
+    );
+
+    if (!updated) {
+      return res.status(409).json({
+        error: "Booking state changed concurrently or was already refunded. Please refresh and try again.",
+      });
+    }
+
+    // Perform atomic refund strictly once when transitioning to Cancelled / Rejected
+    let refundedAmount = 0;
+    if (isRefundTransition && isBookingPaidForRefund(existing)) {
+      const parsedPrice = parseMoney(existing.price);
+      if (Number.isFinite(parsedPrice) && parsedPrice > 0 && isHexObjectId(existing.customer_id)) {
+        const customer = await User.findOneAndUpdate(
+          { _id: existing.customer_id },
+          [
+            {
+              $set: {
+                walletBalance: {
+                  $round: [
+                    {
+                      $add: [
+                        { $convert: { input: "$walletBalance", to: "double", onError: 0, onNull: 0 } },
+                        parsedPrice,
+                      ],
+                    },
+                    2,
+                  ],
+                },
+              },
+            },
+          ],
+          { returnDocument: "after", updatePipeline: true }
+        ).select("name");
+
+        if (customer) {
+          refundedAmount = parsedPrice;
+          await Transaction.create({
+            customer: customer.name || updated.customer_name,
+            customer_id: existing.customer_id,
+            worker: "Workzy Refunds",
+            booking_id: updated._id.toString(),
+            service: `Refund: ${updated.service} (${newStatus})`,
+            amount: parsedPrice,
+            status: "Refunded",
+            method: "Wallet Topup",
+          }).catch((err) => console.error("[updateBookingStatus] Refund txn failed:", err.message));
+        }
+      }
+    }
+
+    await safeLogActivity({
+      user_id: req.user._id.toString(),
+      email: req.user.email || "",
+      role: req.user.role,
+      action: newStatus === "Cancelled" ? "BOOKING_CANCELLED" : "BOOKING_STATUS_UPDATED",
+      device: cleanStr(req.headers["user-agent"] || "Generic Web Client", 250),
+      ip: req.ip || "unknown",
+      city: req.user.city || "Unknown",
+    });
+
+    if (updated.customer_id) {
+      let customerMsg = `Your booking for ${updated.service} has been updated to: ${newStatus}.`;
+      if (isRefundTransition) {
+        customerMsg = refundedAmount > 0
+          ? `Your booking for ${updated.service} was ${newStatus.toLowerCase()}. A refund of ₹${refundedAmount} has been credited to your wallet.`
+          : `Your booking for ${updated.service} was ${newStatus.toLowerCase()}.`;
+      }
+      await safeNotify({
+        role: "user",
+        user_id: updated.customer_id,
+        title: `Booking ${newStatus}`,
+        message: customerMsg,
+        type: isRefundTransition ? "warning" : "info",
+        is_read: false,
+      });
+    }
+
+    return res.status(200).json({ success: true, booking: updated, refundedAmount });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    console.error("[updateBookingStatus] Error:", error.message);
+    return res.status(500).json({ error: "Failed to update booking status." });
   }
 };
 
 export const releaseEscrow = async (req, res) => {
   try {
-    const booking = await Booking.findByIdAndUpdate(req.params.id, { status: "Paid Out" }, { returnDocument: 'after' });
-    if (!booking) return res.status(404).json({ error: "Booking not found" });
+    if (!isHexObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+    const existing = await Booking.findById(req.params.id).lean();
+    if (!existing) return res.status(404).json({ error: "Booking not found" });
 
-    // Execute the direct balance hydration on the assigned worker document atomicly
-    await Worker.findByIdAndUpdate(booking.worker_id, { $inc: { walletBalance: booking.price } });
-
-    // Retrieve worker name to log a human-readable transaction
-    let workerName = "Worker";
-    try {
-      const workerDoc = await Worker.findById(booking.worker_id);
-      if (workerDoc) {
-        workerName = workerDoc.name;
-      }
-    } catch (err) {
-      console.error("Non-blocking error finding worker name for escrow release transaction:", err);
+    if (existing.status !== "Completed" || existing.escrowReleased === true) {
+      return res.status(400).json({
+        error: `Escrow can only be released once for Completed bookings (current status: ${existing.status}).`,
+      });
     }
 
-    // Formally audit and record this cash event in transaction database
+    const payoutAmount = parseMoney(existing.price);
+    if (!Number.isFinite(payoutAmount) || payoutAmount <= 0) {
+      return res.status(400).json({ error: "Invalid booking payout amount." });
+    }
+    if (!isHexObjectId(existing.worker_id)) {
+      return res.status(400).json({ error: "Booking has invalid worker_id." });
+    }
+
+    const workerExists = await Worker.findById(existing.worker_id).lean();
+    if (!workerExists) {
+      return res.status(404).json({ error: "Assigned worker profile no longer exists." });
+    }
+
+    const adminActor = req.user?._id?.toString() || "admin";
+    const claimed = await Booking.findOneAndUpdate(
+      { _id: req.params.id, status: "Completed", escrowReleased: { $ne: true } },
+      {
+        $set: {
+          status: "Paid Out",
+          escrowReleased: true,
+          escrowReleasedAt: new Date(),
+          escrowReleasedBy: adminActor,
+        },
+      },
+      { returnDocument: "after" }
+    );
+
+    if (!claimed) {
+      return res.status(409).json({ error: "Escrow was already released or booking status changed." });
+    }
+
+    // Atomically credit Worker.walletBalance (preserves legacy string coercion safety!)
+    let updatedWorker;
+    try {
+      updatedWorker = await Worker.findOneAndUpdate(
+        { _id: existing.worker_id },
+        [
+          {
+            $set: {
+              walletBalance: {
+                $round: [
+                  {
+                    $add: [
+                      { $convert: { input: "$walletBalance", to: "double", onError: 0, onNull: 0 } },
+                      payoutAmount,
+                    ],
+                  },
+                  2,
+                ],
+              },
+            },
+          },
+        ],
+        { returnDocument: "after", updatePipeline: true }
+      );
+      if (!updatedWorker) throw new Error("Worker disappeared during payout");
+    } catch (payoutErr) {
+      // Revert escrow claim so funds/status never desync
+      await Booking.findByIdAndUpdate(req.params.id, {
+        $set: { status: "Completed", escrowReleased: false },
+        $unset: { escrowReleasedAt: "", escrowReleasedBy: "" },
+      }).catch(() => {});
+      throw payoutErr;
+    }
+
     await Transaction.create({
-       customer: booking.customer_name || "Customer",
-       worker: workerName,
-       service: booking.service,
-       amount: booking.price,
-       status: "Paid Out",
-       method: "Admin Escrow Release"
-    });
+      customer: claimed.customer_name,
+      customer_id: isHexObjectId(claimed.customer_id) ? claimed.customer_id : undefined,
+      worker: updatedWorker.name,
+      worker_id: updatedWorker._id.toString(),
+      booking_id: claimed._id.toString(),
+      service: claimed.service,
+      amount: payoutAmount,
+      status: "Paid Out",
+      method: "Escrow Release",
+    }).catch((err) => console.error("[releaseEscrow] Transaction log failed:", err.message));
 
-    // Notify customer
-    await Notification.create({
-      role: "user",
-      user_id: booking.customer_id,
-      title: "💸 Escrow Released",
-      message: `Payment of ₹${booking.price} for your ${booking.service} service has been released to the provider.`,
-      type: "success",
-      is_read: false
-    });
-
-    // Notify worker
-    try {
-      const worker = await Worker.findById(booking.worker_id);
-      if (worker) {
-        const workerUser = await User.findOne({ email: worker.email });
-        if (workerUser) {
-          await Notification.create({
-            role: "worker",
-            user_id: workerUser._id.toString(),
-            title: "💰 Escrow Payment Received",
-            message: `₹${booking.price} has been credited to your wallet balance for completing the ${booking.service} service!`,
-            type: "success",
-            is_read: false
-          });
-        }
-      }
-    } catch (err) {
-      console.error("Error creating escrow release notification for worker:", err);
+    if (claimed.customer_id) {
+      await safeNotify({
+        role: "user",
+        user_id: claimed.customer_id,
+        title: "Escrow Released",
+        message: `Your payment of ₹${payoutAmount} for ${claimed.service} has been released to ${updatedWorker.name}.`,
+        type: "success",
+        is_read: false,
+      });
     }
 
-    res.status(200).json({ success: true, message: "Fund distribution successfully propagated globally." });
+    const workerUser = await resolveWorkerUser(updatedWorker);
+    if (workerUser) {
+      await safeNotify({
+        role: "worker",
+        user_id: workerUser._id.toString(),
+        title: "💰 Payout Credited!",
+        message: `₹${payoutAmount} escrow payout for ${claimed.service} has been credited to your worker wallet.`,
+        type: "success",
+        is_read: false,
+      });
+    }
+
+    return res.status(200).json({ success: true, booking: claimed, payoutAmount });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[releaseEscrow] Error:", error.message);
+    return res.status(500).json({ error: "Failed to release escrow." });
   }
 };
 
 export const declineEscrow = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
-    if (!booking) return res.status(404).json({ error: "Booking not found" });
+    if (!isHexObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+    const reason = cleanStr(req.body.reason, 300) || "Declined by admin";
+    const booking = await Booking.findOneAndUpdate(
+      { _id: req.params.id, status: "Completed", escrowReleased: { $ne: true } },
+      { $set: { status: "Escrow Declined", declineReason: reason } },
+      { returnDocument: "after" }
+    );
 
-    booking.status = "Escrow Declined";
-    await booking.save();
-
-    await Transaction.create({
-       customer: booking.customer_name,
-       worker: "System Decline",
-       service: `Escrow Declined: ${booking.service}`,
-       amount: booking.price,
-       status: "Declined",
-       method: "Admin Escrow Decline"
-    });
-
-    await Notification.create({
-      role: "user",
-      user_id: booking.customer_id,
-      title: "❌ Escrow Declined",
-      message: `The escrow payment of ₹${booking.price} for your ${booking.service} service was declined by Admin.`,
-      type: "warning",
-      is_read: false
-    });
-
-    try {
-      const worker = await Worker.findById(booking.worker_id);
-      if (worker) {
-        const workerUser = await User.findOne({ email: worker.email });
-        if (workerUser) {
-          await Notification.create({
-            role: "worker",
-            user_id: workerUser._id.toString(),
-            title: "🚫 Escrow Payment Declined",
-            message: `Your pending escrow payment for the ${booking.service} service was declined by Administration.`,
-            type: "warning",
-            is_read: false
-          });
-        }
-      }
-    } catch (err) {
-      console.error("Error creating escrow decline notification for worker:", err);
+    if (!booking) {
+      const existing = await Booking.findById(req.params.id).lean();
+      if (!existing) return res.status(404).json({ error: "Booking not found" });
+      return res.status(400).json({ error: `Cannot decline escrow for booking in status "${existing.status}".` });
     }
 
-    res.status(200).json({ success: true, message: "Escrow declined by administration." });
+    const amount = parseMoney(booking.price);
+    const worker = isHexObjectId(booking.worker_id) ? await Worker.findById(booking.worker_id).lean() : null;
+
+    await Transaction.create({
+      customer: booking.customer_name,
+      customer_id: isHexObjectId(booking.customer_id) ? booking.customer_id : undefined,
+      worker: worker?.name || "Worker",
+      worker_id: worker ? worker._id.toString() : undefined,
+      booking_id: booking._id.toString(),
+      service: `Escrow Declined: ${booking.service}`,
+      amount: Number.isFinite(amount) && amount > 0 ? amount : 0,
+      status: "Declined",
+      method: "Escrow Hold",
+    }).catch(() => {});
+
+    if (booking.customer_id) {
+      await safeNotify({
+        role: "user",
+        user_id: booking.customer_id,
+        title: "Escrow Hold Review",
+        message: `The payout for your ${booking.service} booking has been declined by admin. Reason: ${reason}`,
+        type: "warning",
+        is_read: false,
+      });
+    }
+
+    if (worker) {
+      const workerUser = await resolveWorkerUser(worker);
+      if (workerUser) {
+        await safeNotify({
+          role: "worker",
+          user_id: workerUser._id.toString(),
+          title: "Escrow Payout Declined",
+          message: `Escrow payout for ${booking.service} was declined by admin. Reason: ${reason}`,
+          type: "warning",
+          is_read: false,
+        });
+      }
+    }
+
+    return res.status(200).json({ success: true, booking });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[declineEscrow] Error:", error.message);
+    return res.status(500).json({ error: "Failed to decline escrow." });
   }
 };
 
 export const cancelBooking = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
-    if (!booking) {
+    if (!isHexObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+    const existing = await Booking.findById(req.params.id).lean();
+    if (!existing) {
       return res.status(404).json({ error: "Booking not found" });
     }
 
-    if (booking.status === "Cancelled") {
-      return res.status(400).json({ error: "Booking is already cancelled" });
+    const isAdmin = req.user.role === "admin";
+    const isOwner = existing.customer_id === req.user._id.toString();
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({ error: "Access denied. You can only cancel your own bookings." });
     }
 
-    if (booking.status === "Cancellation Pending") {
-      return res.status(400).json({ error: "Booking cancellation request is already pending review" });
+    const cancellableStatuses = ["Pending", "Upcoming", "Accepted", "On the Way"];
+    if (!cancellableStatuses.includes(existing.status)) {
+      return res.status(400).json({
+        error: `Booking in status "${existing.status}" cannot be cancelled.`,
+      });
     }
 
-    // Time-based validation before allowing cancellation request
-    const timeCheck = validateCancellationTime(booking);
+    const timeCheck = validateCancellationTime(existing, isAdmin ? "admin" : "customer");
     if (!timeCheck.allowed) {
       return res.status(400).json({ error: timeCheck.error });
     }
 
-    // Set cancellation pending status and save user reason
-    booking.status = "Cancellation Pending";
-    booking.cancelReason = req.body.reason || "Client Request";
-    await booking.save();
+    const reason = cleanStr(req.body.reason, 300) || "Cancelled by customer";
+    const booking = await Booking.findOneAndUpdate(
+      { _id: req.params.id, status: { $in: cancellableStatuses } },
+      { $set: { status: "Cancellation Pending", cancelReason: reason } },
+      { returnDocument: "after" }
+    );
 
-    // Safe notifications and logging (non-blocking)
-    try {
-      // Dynamically query customer for notifications (wrapped inside try-catch to prevent CastErrors)
-      const customer = booking.customer_id ? await User.findById(booking.customer_id) : null;
-      
-      if (customer) {
-        // Log the cancellation request event in Activity Logs
-        await ActivityLog.create({
-          user_id: booking.customer_id,
-          email: customer.email || "client@workzy.com",
-          role: "user",
-          action: "BOOKING_CANCEL_REQUESTED",
-          device: req.headers["user-agent"] || "Generic Web Client",
-          ip: req.ip || "127.0.0.1",
-          city: customer.city || "Kakinada"
-        });
-      }
-
-      // Notify customer that cancellation is pending review
-      if (booking.customer_id) {
-        await Notification.create({
-          role: "user",
-          user_id: booking.customer_id.toString(),
-          title: "⏳ Cancellation Pending Review",
-          message: `Your cancellation request for ${booking.service} is now pending administrator review. Once approved, the full amount will be refunded.`,
-          type: "warning",
-          is_read: false
-        });
-      }
-
-      // Notify admin about the new request
-      await Notification.create({
-        role: "admin",
-        user_id: "admin",
-        title: "⚖️ Cancellation Refund Pending",
-        message: `Customer ${booking.customer_name} has requested cancellation for ${booking.service} due to: "${booking.cancelReason}".`,
-        type: "info",
-        is_read: false
-      });
-
-      // Notify worker (non-blocking notification)
-      const worker = await Worker.findById(booking.worker_id);
-      if (worker) {
-        const workerUser = await User.findOne({ email: worker.email });
-        if (workerUser) {
-          await Notification.create({
-            role: "worker",
-            user_id: workerUser._id.toString(),
-            title: "⏳ Cancellation Requested by Customer",
-            message: `The customer has requested to cancel the booking for ${booking.service}. This is pending admin approval.`,
-            type: "warning",
-            is_read: false
-          });
-        }
-      }
-    } catch (err) {
-      console.error("Non-blocking error during cancellation request notifications:", err);
+    if (!booking) {
+      return res.status(409).json({ error: "Booking status changed concurrently. Please refresh." });
     }
 
-    res.status(200).json({ success: true, booking, message: "Cancellation request successfully submitted for review." });
+    await safeNotify({
+      role: "admin",
+      user_id: "",
+      title: "⚠️ Refund Approval Required",
+      message: `${booking.customer_name} requested cancellation for ${booking.service} (₹${booking.price}). Reason: ${reason}`,
+      type: "warning",
+      is_read: false,
+    });
+
+    if (booking.customer_id) {
+      await safeNotify({
+        role: "user",
+        user_id: booking.customer_id,
+        title: "Cancellation Request Sent",
+        message: `Your cancellation request for ${booking.service} is pending admin review.`,
+        type: "info",
+        is_read: false,
+      });
+    }
+
+    if (isHexObjectId(booking.worker_id)) {
+      const worker = await Worker.findById(booking.worker_id).lean();
+      const workerUser = await resolveWorkerUser(worker);
+      if (workerUser) {
+        await safeNotify({
+          role: "worker",
+          user_id: workerUser._id.toString(),
+          title: "⚠️ Booking Cancellation Requested",
+          message: `${booking.customer_name} requested cancellation for ${booking.service} on ${booking.date}.`,
+          type: "warning",
+          is_read: false,
+        });
+      }
+    }
+
+    return res.status(200).json({ success: true, booking });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[cancelBooking] Error:", error.message);
+    return res.status(500).json({ error: "Failed to request cancellation." });
   }
 };
 
-
-// Admin Force-Cancel: For bookings stuck in "Started" status for over 24 hours
 export const adminForceCancelBooking = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
-    if (!booking) {
+    if (!isHexObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+    const existing = await Booking.findById(req.params.id).lean();
+    if (!existing) {
       return res.status(404).json({ error: "Booking not found" });
     }
-
-    if (booking.status === "Cancelled") {
-      return res.status(400).json({ error: "Booking is already cancelled" });
+    if (existing.status !== "Started" || existing.refunded === true) {
+      return res.status(400).json({ error: "Only active un-refunded 'Started' jobs can be force-cancelled." });
     }
 
-    // Verify the booking is in "Started" status and has been for > 24 hours
-    const now = new Date();
-    const updatedAt = new Date(booking.updatedAt || booking.createdAt);
-    const hoursSinceUpdate = (now - updatedAt) / (1000 * 60 * 60);
+    const startRefRaw = existing.startedAt || existing.updatedAt || existing.createdAt;
+    const startRef = startRefRaw ? new Date(startRefRaw) : null;
+    if (!startRef || Number.isNaN(startRef.getTime())) {
+      return res.status(400).json({ error: "Cannot verify start timestamp for 24-hour overdue rule." });
+    }
 
-    if (booking.status !== "Started") {
-      return res.status(400).json({ 
-        error: `Admin force-cancel is only available for bookings in "Started" status. Current status: "${booking.status}".` 
+    const hoursSinceStart = (Date.now() - startRef.getTime()) / (1000 * 60 * 60);
+    if (hoursSinceStart < 24) {
+      return res.status(400).json({
+        error: `Force cancellation requires the job to be stalled in 'Started' for at least 24 hours (${Math.floor(hoursSinceStart)}h elapsed).`,
       });
     }
 
-    if (hoursSinceUpdate < 24) {
-      return res.status(400).json({ 
-        error: `This booking has only been in "Started" status for ${Math.round(hoursSinceUpdate)} hours. Admin force-cancel requires at least 24 hours of inactivity.` 
-      });
+    const reason = cleanStr(req.body.reason, 300) || "Force cancelled by admin (overdue >24h)";
+    const claimed = await Booking.findOneAndUpdate(
+      { _id: req.params.id, status: "Started", refunded: { $ne: true } },
+      {
+        $set: {
+          status: "Cancelled",
+          cancelReason: reason,
+          refunded: true,
+          refundedAt: new Date(),
+          refundProcessedBy: req.user?._id?.toString() || "admin",
+        },
+      },
+      { returnDocument: "after" }
+    );
+    if (!claimed) {
+      return res.status(409).json({ error: "Booking state changed concurrently." });
     }
 
-    // Force cancel the booking
-    booking.status = "Cancelled";
-    await booking.save();
+    let refundedAmount = 0;
+    const parsedPrice = parseMoney(claimed.price);
+    if (isBookingPaidForRefund(existing) && Number.isFinite(parsedPrice) && parsedPrice > 0 && isHexObjectId(claimed.customer_id)) {
+      const customer = await User.findOneAndUpdate(
+        { _id: claimed.customer_id },
+        [
+          {
+            $set: {
+              walletBalance: {
+                $round: [
+                  {
+                    $add: [
+                      { $convert: { input: "$walletBalance", to: "double", onError: 0, onNull: 0 } },
+                      parsedPrice,
+                    ],
+                  },
+                  2,
+                ],
+              },
+            },
+          },
+        ],
+        { returnDocument: "after", updatePipeline: true }
+      ).select("name");
 
-    // Refund customer wallet
-    const customer = await User.findById(booking.customer_id);
-    if (customer) {
-      customer.walletBalance = (customer.walletBalance || 0) + booking.price;
-      await customer.save();
-
-      // Write a formal refund transaction record
-      await Transaction.create({
-        customer: booking.customer_name,
-        worker: "Admin Force-Cancel Refund",
-        service: `Admin Refund: ${booking.service}`,
-        amount: booking.price,
-        status: "Refunded",
-        method: "Admin Force-Cancel"
-      });
-    }
-
-    // Log the admin force-cancellation event
-    await ActivityLog.create({
-      user_id: "admin",
-      email: "admin@workzy.com",
-      role: "admin",
-      action: "ADMIN_FORCE_CANCEL_OVERDUE_BOOKING",
-      device: req.headers["user-agent"] || "Admin Dashboard",
-      ip: req.ip || "127.0.0.1",
-      city: "System"
-    });
-
-    // Notify customer about admin-initiated cancellation
-    await Notification.create({
-      role: "user",
-      user_id: booking.customer_id,
-      title: "⚠️ Booking Cancelled by Admin",
-      message: `Your booking for ${booking.service} was cancelled by admin due to worker inactivity (no completion update for over 24 hours). A full refund of ₹${booking.price} has been credited to your wallet.`,
-      type: "warning",
-      is_read: false
-    });
-
-    // Notify worker about their forced cancellation
-    try {
-      const worker = await Worker.findById(booking.worker_id);
-      if (worker) {
-        const workerUser = await User.findOne({ email: worker.email });
-        if (workerUser) {
-          await Notification.create({
-            role: "worker",
-            user_id: workerUser._id.toString(),
-            title: "🚫 Booking Force-Cancelled by Admin",
-            message: `Your booking for ${booking.service} (Customer: ${booking.customer_name}) was force-cancelled by admin because the job was not completed within 24 hours of starting. Please ensure timely completion of future jobs.`,
-            type: "warning",
-            is_read: false
-          });
-        }
+      if (customer) {
+        refundedAmount = parsedPrice;
+        await Transaction.create({
+          customer: customer.name || claimed.customer_name,
+          customer_id: claimed.customer_id,
+          worker: "Workzy Refunds",
+          booking_id: claimed._id.toString(),
+          service: `Force-Cancel Refund: ${claimed.service}`,
+          amount: parsedPrice,
+          status: "Refunded",
+          method: "Wallet Topup",
+        }).catch(() => {});
       }
-    } catch (err) {
-      console.error("Error notifying worker about admin force-cancel:", err);
     }
 
-    // Notify admin
-    await Notification.create({
+    await safeLogActivity({
+      user_id: req.user?._id?.toString() || "admin",
+      email: req.user?.email || "admin",
       role: "admin",
-      user_id: "admin",
-      title: "🛑 Overdue Booking Force-Cancelled",
-      message: `Booking #${booking._id.toString().substr(-6).toUpperCase()} for ${booking.service} was force-cancelled. Worker was inactive for ${Math.round(hoursSinceUpdate)} hours. Customer refund of ₹${booking.price} issued.`,
-      type: "info",
-      is_read: false
+      action: "BOOKING_CANCELLED",
+      device: cleanStr(req.headers["user-agent"] || "Admin Panel", 250),
+      ip: req.ip || "unknown",
+      city: req.user?.city || "Admin",
     });
 
-    res.status(200).json({ 
-      success: true, 
-      booking, 
-      message: `Overdue booking force-cancelled by admin. Worker was inactive for ${Math.round(hoursSinceUpdate)} hours. Customer wallet refunded ₹${booking.price}.` 
-    });
+    if (claimed.customer_id) {
+      await safeNotify({
+        role: "user",
+        user_id: claimed.customer_id,
+        title: "⚠️ Booking Force Cancelled",
+        message: refundedAmount > 0
+          ? `Your overdue booking for ${claimed.service} (#${claimed._id.toString().slice(-6)}) was cancelled by admin and ₹${refundedAmount} was refunded.`
+          : `Your overdue booking for ${claimed.service} (#${claimed._id.toString().slice(-6)}) was cancelled by admin.`,
+        type: "warning",
+        is_read: false,
+      });
+    }
+
+    if (isHexObjectId(claimed.worker_id)) {
+      const worker = await Worker.findById(claimed.worker_id).lean();
+      const workerUser = await resolveWorkerUser(worker);
+      if (workerUser) {
+        await safeNotify({
+          role: "worker",
+          user_id: workerUser._id.toString(),
+          title: "⚠️ Overdue Job Force Cancelled",
+          message: `Job ${claimed.service} (#${claimed._id.toString().slice(-6)}) was force cancelled by admin after >24h stalled.`,
+          type: "warning",
+          is_read: false,
+        });
+      }
+    }
+
+    return res.status(200).json({ success: true, booking: claimed, refundedAmount });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[adminForceCancelBooking] Error:", error.message);
+    return res.status(500).json({ error: "Failed to force-cancel booking." });
   }
 };
 
-// Get overdue bookings: Started > 24 hours ago without completion
 export const getOverdueBookings = async (req, res) => {
   try {
     const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    
-    const overdueBookings = await Booking.find({
+    const list = await Booking.find({
       status: "Started",
-      updatedAt: { $lt: oneDayAgo }
-    }).sort({ updatedAt: 1 });
-
-    res.status(200).json(overdueBookings);
+      $or: [
+        { startedAt: { $lt: oneDayAgo } },
+        { startedAt: { $exists: false }, updatedAt: { $lt: oneDayAgo } },
+        { startedAt: { $exists: false }, updatedAt: { $exists: false }, createdAt: { $lt: oneDayAgo } },
+      ],
+    })
+      .sort({ startedAt: 1, updatedAt: 1, createdAt: 1 })
+      .limit(200)
+      .lean();
+    return res.status(200).json(list);
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[getOverdueBookings] Error:", error.message);
+    return res.status(500).json({ error: "Failed to load overdue bookings." });
   }
 };
 
-// Admin approves booking cancellation and refunds customer
 export const approveRefund = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
-    if (!booking) {
-      return res.status(404).json({ error: "Booking not found" });
+    if (!isHexObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+    const existing = await Booking.findById(req.params.id).lean();
+    if (!existing) return res.status(404).json({ error: "Booking not found" });
+
+    if (existing.status !== "Cancellation Pending" || existing.refunded === true) {
+      return res.status(400).json({ error: "Booking is not awaiting refund approval." });
     }
 
-    if (booking.status !== "Cancellation Pending") {
-      return res.status(400).json({ error: "Booking is not pending cancellation refund" });
+    const refundAmount = parseMoney(existing.price);
+    if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+      return res.status(400).json({ error: "Invalid booking refund amount." });
+    }
+    if (!isHexObjectId(existing.customer_id)) {
+      return res.status(400).json({ error: "Invalid customer_id on booking." });
     }
 
-    const customer = await User.findById(booking.customer_id);
-    if (!customer) {
-      return res.status(404).json({ error: "Customer profile not found. Cannot issue refund." });
+    const adminActor = req.user?._id?.toString() || "admin";
+    const claimed = await Booking.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        status: "Cancellation Pending",
+        refunded: { $ne: true },
+        escrowReleased: { $ne: true },
+      },
+      {
+        $set: {
+          status: "Cancelled",
+          refunded: true,
+          refundedAt: new Date(),
+          refundProcessedBy: adminActor,
+        },
+      },
+      { returnDocument: "after" }
+    );
+
+    if (!claimed) {
+      return res.status(409).json({ error: "Refund was already processed or declined concurrently." });
     }
 
-    // Perform refund
-    customer.walletBalance = (customer.walletBalance || 0) + booking.price;
-    await customer.save();
+    let customer;
+    try {
+      customer = await User.findOneAndUpdate(
+        { _id: existing.customer_id },
+        [
+          {
+            $set: {
+              walletBalance: {
+                $round: [
+                  {
+                    $add: [
+                      { $convert: { input: "$walletBalance", to: "double", onError: 0, onNull: 0 } },
+                      refundAmount,
+                    ],
+                  },
+                  2,
+                ],
+              },
+            },
+          },
+        ],
+        { returnDocument: "after", updatePipeline: true }
+      ).select("name walletBalance");
+      if (!customer) throw new Error("Customer not found");
+    } catch (creditErr) {
+      await Booking.findByIdAndUpdate(req.params.id, {
+        $set: { status: "Cancellation Pending", refunded: false },
+        $unset: { refundedAt: "", refundProcessedBy: "" },
+      }).catch(() => {});
+      return res.status(404).json({ error: "Customer account not found; refund rolled back." });
+    }
 
-    // Create Transaction record
     await Transaction.create({
-      customer: booking.customer_name,
-      worker: "Admin Refund Approval",
-      service: `Refund approved: ${booking.service}`,
-      amount: booking.price,
+      customer: customer.name || claimed.customer_name,
+      customer_id: existing.customer_id,
+      worker: "Workzy Refunds",
+      booking_id: claimed._id.toString(),
+      service: `Approved Refund: ${claimed.service}`,
+      amount: refundAmount,
       status: "Refunded",
-      method: "Wallet Topup"
+      method: "Wallet Topup",
+    }).catch(() => {});
+
+    await safeNotify({
+      role: "user",
+      user_id: existing.customer_id,
+      title: "✅ Refund Approved",
+      message: `Your cancellation refund of ₹${refundAmount} for ${claimed.service} has been credited to your wallet.`,
+      type: "success",
+      is_read: false,
     });
 
-    // Update status to Cancelled
-    booking.status = "Cancelled";
-    await booking.save();
-
-    // Notify customer
-    try {
-      await Notification.create({
-        role: "user",
-        user_id: booking.customer_id,
-        title: "🟢 Cancellation Refund Approved",
-        message: `Your cancellation request for ${booking.service} has been APPROVED by the administrator. ₹${booking.price} has been credited back to your wallet.`,
-        type: "success",
-        is_read: false
-      });
-    } catch (err) {
-      console.error("Non-blocking notification error:", err);
-    }
-
-    res.status(200).json({ success: true, booking, message: "Cancellation refund approved and wallet credited successfully." });
+    return res.status(200).json({ success: true, booking: claimed, refundedAmount: refundAmount });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[approveRefund] Error:", error.message);
+    return res.status(500).json({ error: "Failed to approve refund." });
   }
 };
 
-// Admin declines booking cancellation and refund
 export const declineRefund = async (req, res) => {
   try {
-    const booking = await Booking.findById(req.params.id);
-    if (!booking) {
-      return res.status(404).json({ error: "Booking not found" });
+    if (!isHexObjectId(req.params.id)) {
+      return res.status(400).json({ error: "Invalid booking ID." });
+    }
+    const reason = cleanStr(req.body.reason, 300) || "Cancellation policy violation";
+    const adminActor = req.user?._id?.toString() || "admin";
+
+    const claimed = await Booking.findOneAndUpdate(
+      {
+        _id: req.params.id,
+        status: "Cancellation Pending",
+        refunded: { $ne: true },
+        escrowReleased: { $ne: true },
+      },
+      {
+        $set: {
+          status: "Refund Declined",
+          declineReason: reason,
+          refundProcessedBy: adminActor,
+        },
+      },
+      { returnDocument: "after" }
+    );
+
+    if (!claimed) {
+      const existing = await Booking.findById(req.params.id).lean();
+      if (!existing) return res.status(404).json({ error: "Booking not found" });
+      return res.status(409).json({ error: "Booking refund was already approved or declined." });
     }
 
-    if (booking.status !== "Cancellation Pending") {
-      return res.status(400).json({ error: "Booking is not pending cancellation refund" });
+    const retainedAmount = parseMoney(claimed.price);
+    if (Number.isFinite(retainedAmount) && retainedAmount > 0) {
+      const adminFilter = req.user?._id && req.user.role === "admin"
+        ? { _id: req.user._id }
+        : { role: "admin" };
+
+      await User.findOneAndUpdate(
+        adminFilter,
+        [
+          {
+            $set: {
+              walletBalance: {
+                $round: [
+                  {
+                    $add: [
+                      { $convert: { input: "$walletBalance", to: "double", onError: 0, onNull: 0 } },
+                      retainedAmount,
+                    ],
+                  },
+                  2,
+                ],
+              },
+            },
+          },
+        ],
+        { updatePipeline: true }
+      ).catch(() => {});
+
+      await Transaction.create({
+        customer: claimed.customer_name,
+        customer_id: isHexObjectId(claimed.customer_id) ? claimed.customer_id : undefined,
+        worker: "Platform Retention",
+        booking_id: claimed._id.toString(),
+        service: `Retained (Refund Declined): ${claimed.service}`,
+        amount: retainedAmount,
+        status: "Declined",
+        method: "Policy Retention",
+      }).catch(() => {});
     }
 
-    // Locate the Admin user to credit the declined refund amount as platform/admin revenue
-    const adminUser = await User.findOne({ role: "admin" });
-    if (adminUser) {
-      adminUser.walletBalance = (adminUser.walletBalance || 0) + booking.price;
-      await adminUser.save();
-    }
-
-    // Write a formal transaction record of the declined cancellation (admin earnings)
-    await Transaction.create({
-      customer: booking.customer_name,
-      worker: "Platform Revenue (Refund Declined)",
-      service: `Decline hold: ${booking.service}`,
-      amount: booking.price,
-      status: "Admin Revenue",
-      method: "Admin Hold"
-    });
-
-    // Update status to Refund Declined
-    booking.status = "Refund Declined";
-    await booking.save();
-
-    // Notify customer
-    try {
-      await Notification.create({
+    if (claimed.customer_id) {
+      await safeNotify({
         role: "user",
-        user_id: booking.customer_id,
-        title: "🔴 Cancellation Refund Declined",
-        message: `Your cancellation refund request for ${booking.service} was REVIEWED and DECLINED by the administrator. The booking has been marked as Refund Declined.`,
-        type: "danger",
-        is_read: false
+        user_id: claimed.customer_id,
+        title: "Refund Request Declined",
+        message: `Your refund request for ${claimed.service} was declined. Reason: ${reason}`,
+        type: "warning",
+        is_read: false,
       });
-    } catch (err) {
-      console.error("Non-blocking notification error:", err);
     }
 
-    res.status(200).json({ success: true, booking, message: "Cancellation refund request declined. Funds credited to Admin Balance successfully." });
+    return res.status(200).json({ success: true, booking: claimed });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    console.error("[declineRefund] Error:", error.message);
+    return res.status(500).json({ error: "Failed to decline refund." });
   }
 };
 
-// ⏰ AUTOMATIC BOOKING TIMEOUT AND WALLET REFUND BACKGROUND ROUTINE
+// ⏰ AUTOMATIC ACCEPTANCE TIMEOUT ROUTINE
+// Atomic conditional claim prevents double refunds across concurrent crons & worker-accept races!
+// Legacy-safe: guards every ObjectId with `isHexObjectId` & parses formatted prices safely.
 export const checkBookingTimeouts = async () => {
   try {
     const now = new Date();
-    // Pre-compute the cutoff times so MongoDB filters instead of loading everything
-    const instantCutoff = new Date(now.getTime() - 20 * 60000); // 20 minutes ago
+    const instantCutoff = new Date(now.getTime() - 20 * 60 * 1000);
+    const normalCutoff = new Date(now.getTime() - 45 * 60 * 1000);
 
-    // Only fetch bookings that are potentially expired (created before the instant cutoff)
-    const bookings = await Booking.find({
+    const pendingBookings = await Booking.find({
       status: { $in: ["Pending", "Upcoming"] },
-      createdAt: { $lt: instantCutoff }
-    }).lean();
+      refunded: { $ne: true },
+      createdAt: { $lte: instantCutoff },
+    })
+      .sort({ createdAt: 1 })
+      .limit(100)
+      .lean();
 
-    if (bookings.length === 0) return;
+    if (pendingBookings.length === 0) return 0;
 
-    // Batch-load all related workers and customers for efficient lookups
-    const workerIds = [...new Set(bookings.map(b => b.worker_id).filter(Boolean))];
-    const customerIds = [...new Set(bookings.map(b => b.customer_id).filter(Boolean))];
-
-    const [workers, customers] = await Promise.all([
-      workerIds.length > 0
-        ? Worker.find({ _id: { $in: workerIds } }).select("_id name email").lean()
-        : [],
-      customerIds.length > 0
-        ? User.find({ _id: { $in: customerIds } }).select("_id walletBalance").lean()
-        : []
-    ]);
-
-    const workerMap = new Map(workers.map(w => [w._id.toString(), w]));
-    const customerMap = new Map(customers.map(c => [c._id.toString(), c]));
-
-    // Pre-fetch worker user accounts for notifications
-    const workerEmails = workers.map(w => w.email).filter(Boolean);
-    const workerUsers = workerEmails.length > 0
-      ? await User.find({ email: { $in: workerEmails } }).select("_id email").lean()
+    const workerIds = [...new Set(pendingBookings.map((b) => String(b.worker_id || "")).filter(isHexObjectId))];
+    const workers = workerIds.length > 0
+      ? await Worker.find({ _id: { $in: workerIds } }).select("_id name email").lean()
       : [];
-    const workerUserByEmail = new Map(workerUsers.map(u => [u.email, u]));
+    const workerMap = new Map(workers.map((w) => [w._id.toString(), w]));
 
-    for (const booking of bookings) {
-      const createdTime = new Date(booking.createdAt || now);
-      const isInstant = isInstantBooking(booking);
-      
-      const elapsedMinutes = (now - createdTime) / 60000;
-      const limitMinutes = isInstant ? 20 : 45;
+    let cancelledCount = 0;
 
-      if (elapsedMinutes >= limitMinutes) {
-        console.log(`⏰ [BOOKING TIMEOUT] Booking #${booking._id} (${isInstant ? "Instant" : "Normal"}) has expired after ${Math.round(elapsedMinutes)} minutes without worker acceptance.`);
+    for (const booking of pendingBookings) {
+      try {
+        if (!booking.createdAt) continue;
+        const createdAt = new Date(booking.createdAt);
+        if (Number.isNaN(createdAt.getTime())) continue;
 
-        // 1. Cancel the booking document
-        await Booking.findByIdAndUpdate(booking._id, {
-          status: "Cancelled",
-          cancelReason: "Booking acceptance timeout. Customer refunded."
-        });
+        const isInstant = isInstantBooking(booking);
+        const cutoff = isInstant ? instantCutoff : normalCutoff;
+        if (createdAt.getTime() > cutoff.getTime()) continue;
 
-        // 2. Perform full wallet refund using atomic operation
-        const customer = customerMap.get(booking.customer_id?.toString());
-        if (customer) {
-          await User.findByIdAndUpdate(customer._id, {
-            $inc: { walletBalance: booking.price }
-          });
+        // Atomic conditional claim FIRST — guarantees at most ONE refund ever!
+        const claimed = await Booking.findOneAndUpdate(
+          {
+            _id: booking._id,
+            status: { $in: ["Pending", "Upcoming"] },
+            refunded: { $ne: true },
+          },
+          {
+            $set: {
+              status: "Cancelled",
+              cancelReason: "Booking acceptance timeout. Customer refunded.",
+              refunded: true,
+              refundedAt: now,
+            },
+          },
+          { returnDocument: "after" }
+        );
 
-          // Write Transaction audit ledger
-          await Transaction.create({
-            customer: booking.customer_name,
-            worker: "System Timeout Cancel",
-            service: `Refund (Expired - Acceptance Timeout): ${booking.service}`,
-            amount: booking.price,
-            status: "Refunded",
-            method: "Wallet Topup"
-          });
-        }
+        if (!claimed) continue;
+        cancelledCount++;
 
-        // 3. Dispatch Notification to Customer
-        await Notification.create({
-          role: "user",
-          user_id: booking.customer_id,
-          title: "❌ Booking Cancelled & Refunded",
-          message: `Your booking request for ${booking.service} was automatically cancelled because the worker did not accept it within the ${limitMinutes}-minute time limit. ₹${booking.price} has been refunded to your wallet.`,
-          type: "warning",
-          is_read: false
-        });
+        let refundedAmount = 0;
+        const refundAmt = parseMoney(claimed.price);
+        if (isBookingPaidForRefund(booking) && Number.isFinite(refundAmt) && refundAmt > 0 && isHexObjectId(claimed.customer_id)) {
+          const customer = await User.findOneAndUpdate(
+            { _id: claimed.customer_id },
+            [
+              {
+                $set: {
+                  walletBalance: {
+                    $round: [
+                      {
+                        $add: [
+                          { $convert: { input: "$walletBalance", to: "double", onError: 0, onNull: 0 } },
+                          refundAmt,
+                        ],
+                      },
+                      2,
+                    ],
+                  },
+                },
+              },
+            ],
+            { returnDocument: "after", updatePipeline: true }
+          ).select("name");
 
-        // 4. Dispatch Notification to Worker
-        try {
-          const worker = workerMap.get(booking.worker_id?.toString());
-          if (worker) {
-            const workerUser = workerUserByEmail.get(worker.email);
-            if (workerUser) {
-              await Notification.create({
-                role: "worker",
-                user_id: workerUser._id.toString(),
-                title: "🚫 Booking Request Expired",
-                message: `The booking request for ${booking.service} from ${booking.customer_name} has expired because it was not accepted within ${limitMinutes} minutes.`,
-                type: "warning",
-                is_read: false
-              });
-            }
+          if (customer) {
+            refundedAmount = refundAmt;
+            await Transaction.create({
+              customer: customer.name || claimed.customer_name,
+              customer_id: claimed.customer_id,
+              worker: "Workzy Refunds",
+              booking_id: claimed._id.toString(),
+              service: `Timeout Refund: ${claimed.service}`,
+              amount: refundAmt,
+              status: "Refunded",
+              method: "Wallet Topup",
+            }).catch(() => {});
           }
-        } catch (err) {
-          console.error("Error creating timeout notification for worker:", err);
         }
+
+        if (claimed.customer_id) {
+          await safeNotify({
+            role: "user",
+            user_id: claimed.customer_id,
+            title: "❌ Booking Cancelled & Refunded",
+            message: refundedAmount > 0
+              ? `No worker accepted your ${claimed.service} booking in time. ₹${refundedAmount} has been refunded to your wallet.`
+              : `No worker accepted your ${claimed.service} booking in time, so it has been cancelled.`,
+            type: "warning",
+            is_read: false,
+          });
+        }
+
+        const worker = workerMap.get(String(claimed.worker_id || ""));
+        if (worker) {
+          const workerUser = await resolveWorkerUser(worker);
+          if (workerUser) {
+            await safeNotify({
+              role: "worker",
+              user_id: workerUser._id.toString(),
+              title: "🚫 Booking Request Expired",
+              message: `The ${claimed.service} request from ${claimed.customer_name} expired because it was not accepted in time.`,
+              type: "info",
+              is_read: false,
+            });
+          }
+        }
+      } catch (itemErr) {
+        console.error(`[checkBookingTimeouts] Failed for booking ${booking._id}:`, itemErr.message);
       }
     }
+
+    return cancelledCount;
   } catch (error) {
-    console.error("Error in checkBookingTimeouts job:", error.message);
+    console.error("Error in checkBookingTimeouts:", error.message);
+    return 0;
   }
 };
 
 export const rescheduleBooking = async (req, res) => {
   try {
-    const { date, time } = req.body;
-    if (!date || !time) {
-      return res.status(400).json({ error: "Date and time slot are required for rescheduling." });
+    const rawId = typeof req.params.id === "string" ? req.params.id.trim() : "";
+    const newDate = typeof req.body.date === "string" ? req.body.date.trim() : "";
+    const newTime = typeof req.body.time === "string" ? req.body.time.trim() : "";
+
+    if (!rawId || !newDate || !newTime) {
+      return res.status(400).json({ error: "Booking ID, new date, and new time are required." });
     }
 
-    // 🛡️ 9-DAY SCHEDULING LOCK & PAST DATE/TIME VALIDATION
-    const todayDate = new Date();
-    todayDate.setHours(0, 0, 0, 0);
-    const maxDate = new Date(todayDate);
-    maxDate.setDate(maxDate.getDate() + 9);
-
-    const targetDate = new Date(`${date}T00:00:00`);
-    if (targetDate < todayDate) {
-      return res.status(400).json({
-        error: "Cannot reschedule to a past date. Please select a current or future date."
-      });
-    }
-    if (targetDate > maxDate) {
-      return res.status(400).json({
-        error: "Rescheduling is strictly limited to 9 days into the future. Please choose a date within the next 9 days."
-      });
-    }
-
-    const newScheduledDateTime = parseBookingDateTime(date, time);
-    if (newScheduledDateTime && newScheduledDateTime <= new Date()) {
-      return res.status(400).json({
-        error: "Cannot reschedule to a time slot that has already completed or passed. Please select an upcoming available time slot."
-      });
-    }
-
+    // Strict lookup — NEVER use Booking.findOne({ id }) which Mongoose 9 strips to {} and hijacks arbitrary bookings!
     let booking = null;
-    if (mongoose.Types.ObjectId.isValid(req.params.id)) {
-      booking = await Booking.findById(req.params.id);
+    if (isHexObjectId(rawId)) {
+      booking = await Booking.findById(rawId).lean();
+    } else {
+      const legacyRaw = await Booking.collection.findOne({ id: rawId });
+      if (legacyRaw?._id) {
+        booking = await Booking.findById(legacyRaw._id).lean();
+      }
     }
     if (!booking) {
-      booking = await Booking.findOne({ id: req.params.id });
+      return res.status(404).json({ error: "Booking not found." });
     }
 
-    if (!booking) {
-      return res.status(404).json({ error: "Booking not found" });
+    const isAdmin = req.user.role === "admin";
+    if (!isAdmin && booking.customer_id !== req.user._id.toString()) {
+      return res.status(403).json({ error: "Access denied. You can only reschedule your own bookings." });
     }
 
-    if (["Completed", "Paid Out", "Cancelled", "Rejected"].includes(booking.status)) {
-      return res.status(400).json({ error: `Cannot reschedule a booking that is ${booking.status}.` });
-    }
-
-    if (booking.time && (booking.time.includes("Instant") || booking.time.includes("Emergency"))) {
-      return res.status(400).json({ error: "Instant service bookings cannot be rescheduled as workers are dispatched immediately." });
-    }
-
-    // 🔄 2-TIMES MAXIMUM RESCHEDULE LIMIT ENFORCEMENT
-    if ((booking.rescheduleCount || 0) >= 2) {
-      return res.status(400).json({ 
-        error: "Maximum reschedule limit of 2 times reached! You cannot reschedule this appointment any further." 
+    const reschedulableStatuses = ["Pending", "Upcoming", "Accepted"];
+    if (!reschedulableStatuses.includes(booking.status)) {
+      return res.status(400).json({
+        error: `Bookings in status "${booking.status}" cannot be rescheduled.`,
       });
+    }
+
+    if ((booking.rescheduleCount || 0) >= 2) {
+      return res.status(400).json({ error: "Maximum reschedule limit (2) reached for this booking." });
+    }
+
+    // Cannot convert a normal booking to Instant/Emergency via reschedule
+    if (isInstantTimeLabel(newTime)) {
+      return res.status(400).json({ error: "Please select a standard scheduled time slot when rescheduling." });
     }
 
     const now = new Date();
-    const scheduledDateTime = parseBookingDateTime(booking.date, booking.time);
-    if (scheduledDateTime && !isNaN(scheduledDateTime.getTime())) {
-      const diffHours = (scheduledDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
-      if (diffHours < 2) {
-        return res.status(400).json({ 
-          error: "Rescheduling is only accepted at least 2 hours before the scheduled service time." 
+    const todayIST = getISTDateStr(now);
+    const maxDateIST = addDaysToISTDateStr(todayIST, 9);
+
+    const normalizedNew = normalizeBookingSlot(newDate, newTime, now);
+    if (!normalizedNew || normalizedNew.isInstant) {
+      return res.status(400).json({ error: "Invalid new date or time format." });
+    }
+    if (normalizedNew.date < todayIST) {
+      return res.status(400).json({ error: "Cannot reschedule to a past date." });
+    }
+    if (maxDateIST && normalizedNew.date > maxDateIST) {
+      return res.status(400).json({ error: "Rescheduled date must be within the next 9 days." });
+    }
+    if (normalizedNew.scheduledAt.getTime() <= now.getTime()) {
+      return res.status(400).json({ error: "Selected time slot has already passed." });
+    }
+
+    // Enforce 2-hour cutoff before EXISTING scheduled appointment (fail closed if unparseable unless admin)
+    if (!isAdmin && !isInstantBooking(booking)) {
+      const existingScheduled = parseBookingDateTimeIST(booking.date, booking.time, booking.scheduledAt);
+      if (!existingScheduled || Number.isNaN(existingScheduled.getTime())) {
+        return res.status(400).json({ error: "Could not verify current appointment time. Contact support to reschedule." });
+      }
+      const hoursUntil = (existingScheduled.getTime() - now.getTime()) / (1000 * 60 * 60);
+      if (hoursUntil < 2) {
+        return res.status(400).json({ error: "Rescheduling is only permitted at least 2 hours before the scheduled appointment." });
+      }
+    }
+
+    // No-op check (don't waste a reschedule count!)
+    const existingNorm = normalizeBookingSlot(booking.date, booking.time, booking.createdAt ? new Date(booking.createdAt) : now);
+    if (existingNorm && existingNorm.slotKey === normalizedNew.slotKey) {
+      return res.status(400).json({ error: "Please select a different date or time slot." });
+    }
+
+    // Check slot conflict for worker
+    const hasConflict = await checkSlotConflict(booking.worker_id, normalizedNew, booking._id);
+    if (hasConflict) {
+      return res.status(409).json({
+        error: "This professional is already booked for the selected new slot. Please choose another time.",
+      });
+    }
+
+    // Atomic update enforcing rescheduleCount < 2 and valid status
+    const updated = await Booking.findOneAndUpdate(
+      {
+        _id: booking._id,
+        status: { $in: reschedulableStatuses },
+        $or: [
+          { rescheduleCount: { $lt: 2 } },
+          { rescheduleCount: { $exists: false } },
+          { rescheduleCount: null },
+        ],
+      },
+      {
+        $set: {
+          date: normalizedNew.date,
+          time: normalizedNew.time,
+          slotKey: normalizedNew.slotKey,
+          scheduledAt: normalizedNew.scheduledAt,
+        },
+        $inc: { rescheduleCount: 1 },
+      },
+      { returnDocument: "after" }
+    );
+
+    if (!updated) {
+      return res.status(409).json({ error: "Reschedule limit reached or booking status changed concurrently." });
+    }
+
+    if (updated.customer_id) {
+      await safeNotify({
+        role: "user",
+        user_id: updated.customer_id,
+        title: "📅 Booking Rescheduled",
+        message: `Your ${updated.service} booking has been rescheduled to ${updated.date} at ${updated.time}.`,
+        type: "success",
+        is_read: false,
+      });
+    }
+
+    if (isHexObjectId(updated.worker_id)) {
+      const worker = await Worker.findById(updated.worker_id).lean();
+      const workerUser = await resolveWorkerUser(worker);
+      if (workerUser) {
+        await safeNotify({
+          role: "worker",
+          user_id: workerUser._id.toString(),
+          title: "📅 Job Rescheduled",
+          message: `${updated.customer_name} rescheduled ${updated.service} to ${updated.date} at ${updated.time}.`,
+          type: "info",
+          is_read: false,
         });
       }
     }
 
-    if (booking.worker_id && date && time) {
-      const conflict = await Booking.findOne({
-        _id: { $ne: booking._id },
-        worker_id: booking.worker_id,
-        date,
-        time,
-        status: { $nin: ["Cancelled", "Rejected", "Refund Declined"] }
-      }).lean();
-
-      if (conflict) {
-        return res.status(409).json({
-          error: "The service provider is already booked for this date and time slot. Please select another slot."
-        });
-      }
-    }
-
-    booking.date = date;
-    booking.time = time;
-    booking.rescheduleCount = (booking.rescheduleCount || 0) + 1;
-    await booking.save();
-
-    await Notification.create({
-      role: "user",
-      user_id: booking.customer_id,
-      title: "📅 Booking Rescheduled",
-      message: `Your booking for ${booking.service} has been successfully rescheduled to ${date} at ${time} (${booking.rescheduleCount}/2 reschedules used).`,
-      type: "success",
-      is_read: false
-    });
-
-    try {
-      const worker = await Worker.findById(booking.worker_id);
-      if (worker) {
-        const workerUser = await User.findOne({ email: worker.email });
-        if (workerUser) {
-          await Notification.create({
-            role: "worker",
-            user_id: workerUser._id.toString(),
-            title: "📅 Booking Rescheduled by Customer",
-            message: `Booking for ${booking.service} (Customer: ${booking.customer_name}) has been rescheduled to ${date} at ${time}.`,
-            type: "info",
-            is_read: false
-          });
-        }
-      }
-    } catch (e) {
-      console.error("Non-blocking notification error:", e);
-    }
-
-    res.status(200).json({ success: true, booking, message: "Booking rescheduled successfully!" });
+    return res.status(200).json({ success: true, booking: updated });
   } catch (error) {
-    res.status(500).json({ error: error.message });
+    if (error?.code === 11000) {
+      return res.status(409).json({ error: "That time slot was just taken. Please pick another slot." });
+    }
+    console.error("[rescheduleBooking] Error:", error.message);
+    return res.status(500).json({ error: "Failed to reschedule booking." });
   }
 };
-
-

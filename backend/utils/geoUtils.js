@@ -43,18 +43,45 @@ export const CITY_PRICE_MULTIPLIERS = {
  * Falls back to 1.0 for unknown cities.
  */
 export function getPriceMultiplier(city = "") {
+  if (typeof city !== "string") return 1.0;
   const key = city.toLowerCase().trim();
-  // Try exact match first, then partial match
-  if (CITY_PRICE_MULTIPLIERS[key] !== undefined) return CITY_PRICE_MULTIPLIERS[key];
-  const partialKey = Object.keys(CITY_PRICE_MULTIPLIERS).find(k => key.includes(k) || k.includes(key));
+  if (!key) return 1.0;
+  // Try exact match first, then bounded partial match (min length 3 avoids "" / "a" matching "new delhi")
+  if (Object.hasOwn(CITY_PRICE_MULTIPLIERS, key)) return CITY_PRICE_MULTIPLIERS[key];
+  if (key.length < 3) return 1.0;
+  const primaryCity = key.split(",")[0].trim();
+  if (primaryCity && Object.hasOwn(CITY_PRICE_MULTIPLIERS, primaryCity)) {
+    return CITY_PRICE_MULTIPLIERS[primaryCity];
+  }
+  const partialKey = Object.keys(CITY_PRICE_MULTIPLIERS).find(
+    (k) => key.includes(k) || (primaryCity.length >= 4 && k.includes(primaryCity))
+  );
   return partialKey ? CITY_PRICE_MULTIPLIERS[partialKey] : 1.0;
 }
 
 /**
+ * Validates whether coordinates are finite and within valid geographic bounds.
+ */
+export function isValidCoords(lat, lon) {
+  return (
+    typeof lat === "number" &&
+    typeof lon === "number" &&
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180
+  );
+}
 
- * Haversine formula — returns distance in km between two lat/lng points.
+/**
+ * Haversine formula — returns distance in km between two lat/lng points, or null if invalid.
  */
 export function haversineKm(lat1, lon1, lat2, lon2) {
+  if (!isValidCoords(lat1, lon1) || !isValidCoords(lat2, lon2)) {
+    return null;
+  }
   const R = 6371; // Earth radius in km
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
@@ -63,7 +90,8 @@ export function haversineKm(lat1, lon1, lat2, lon2) {
     Math.cos((lat1 * Math.PI) / 180) *
       Math.cos((lat2 * Math.PI) / 180) *
       Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const clampedA = Math.min(1, Math.max(0, a));
+  return R * 2 * Math.atan2(Math.sqrt(clampedA), Math.sqrt(1 - clampedA));
 }
 
 // Preset coordinates for key cities and seeded locations to allow instant 0ms write-time geocoding
@@ -85,6 +113,7 @@ export const PRESET_CITY_COORDS = {
   "new delhi suburbs": { lat: 28.575000, lon: 77.155000, city: "New Delhi", label: "New Delhi Suburbs, Delhi, India" },
   
   "hyderabad": { lat: 17.3850, lon: 78.4867, city: "Hyderabad", label: "Hyderabad, Telangana, India" },
+  "secunderabad": { lat: 17.4399, lon: 78.4983, city: "Secunderabad", label: "Secunderabad, Telangana, India" },
   "hyderabad central area": { lat: 17.385044, lon: 78.486671, city: "Hyderabad", label: "Hyderabad Central Area, Telangana, India" },
   "hyderabad suburbs": { lat: 17.415000, lon: 78.435000, city: "Hyderabad", label: "Hyderabad Suburbs, Telangana, India" },
   
@@ -120,7 +149,7 @@ export const PRESET_CITY_COORDS = {
   "morampudi": { lat: 17.0100, lon: 81.7900, city: "Morampudi", label: "Morampudi, Andhra Pradesh, India" },
   "bomuru": { lat: 16.9700, lon: 81.8200, city: "Bomuru", label: "Bomuru, Andhra Pradesh, India" },
   "lalacheruvu": { lat: 17.0250, lon: 81.8210, city: "Lalacheruvu", label: "Lalacheruvu, Andhra Pradesh, India" },
-  "lala cheruvu": { lat: 17.0250, lon: 81.8210, city: "Lala Cheruvu, Rajahmundry, Andhra Pradesh, India" },
+  "lala cheruvu": { lat: 17.0250, lon: 81.8210, city: "Rajahmundry", label: "Lala Cheruvu, Rajahmundry, Andhra Pradesh, India" },
   "pidimgoyyi": { lat: 17.0200, lon: 81.8400, city: "Pidimgoyyi", label: "Pidimgoyyi, Andhra Pradesh, India" },
   "samalkot": { lat: 17.0500, lon: 82.2400, city: "Samalkot", label: "Samalkot, Andhra Pradesh, India" },
   "peddapuram": { lat: 17.0800, lon: 82.1700, city: "Peddapuram", label: "Peddapuram, Andhra Pradesh, India" },
@@ -169,12 +198,12 @@ export const PRESET_CITY_COORDS = {
  * @returns {Object|null} The preset coordinate object {lat, lon, city, label} or null.
  */
 export function geocodePreset(location = "") {
-  if (!location) return null;
+  if (typeof location !== "string" || !location.trim()) return null;
   
   const normalized = location.toLowerCase().trim();
   
   // 1. Direct, high-precision exact match
-  if (PRESET_CITY_COORDS[normalized]) {
+  if (Object.hasOwn(PRESET_CITY_COORDS, normalized)) {
     return PRESET_CITY_COORDS[normalized];
   }
 
@@ -187,14 +216,15 @@ export function geocodePreset(location = "") {
   // Check segments starting from the most general rightmost component (usually the city name)
   for (let i = segments.length - 1; i >= 0; i--) {
     const segment = segments[i];
-    if (PRESET_CITY_COORDS[segment]) {
+    if (Object.hasOwn(PRESET_CITY_COORDS, segment)) {
       return PRESET_CITY_COORDS[segment];
     }
   }
 
   // 3. Word-boundary regex matching to prevent sub-string false-positives
   for (const [key, value] of Object.entries(PRESET_CITY_COORDS)) {
-    const regex = new RegExp(`\\b${key}\\b`, "i");
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const regex = new RegExp(`\\b${escapedKey}\\b`, "i");
     if (regex.test(normalized)) {
       return value;
     }
@@ -203,7 +233,30 @@ export function geocodePreset(location = "") {
   return null;
 }
 
-const geocodeCache = {};
+const GEOCODE_CACHE_MAX = 500;
+const GEOCODE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const geocodeCache = new Map();
+
+function getGeocodeCached(key) {
+  const entry = geocodeCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    geocodeCache.delete(key);
+    return null;
+  }
+  // Refresh LRU ordering
+  geocodeCache.delete(key);
+  geocodeCache.set(key, entry);
+  return entry.value;
+}
+
+function setGeocodeCached(key, value) {
+  if (geocodeCache.size >= GEOCODE_CACHE_MAX) {
+    const oldestKey = geocodeCache.keys().next().value;
+    if (oldestKey !== undefined) geocodeCache.delete(oldestKey);
+  }
+  geocodeCache.set(key, { value, expiresAt: Date.now() + GEOCODE_CACHE_TTL_MS });
+}
 
 /**
  * Geocode any location string → { lat, lon, label, city }
@@ -211,36 +264,45 @@ const geocodeCache = {};
  * Returns null if nothing is found.
  */
 export async function geocodeCity(location) {
-  if (!location) return null;
-  const key = location.toLowerCase().trim();
-  if (geocodeCache[key]) return geocodeCache[key];
+  if (typeof location !== "string") return null;
+  const trimmed = location.trim().slice(0, 150);
+  if (!trimmed) return null;
+  const key = trimmed.toLowerCase();
+  const cached = getGeocodeCached(key);
+  if (cached) return cached;
 
   // 1. Try dynamic preset lookup first for instant 0ms resolution
-  const preset = geocodePreset(location);
+  const preset = geocodePreset(trimmed);
   if (preset) {
-    geocodeCache[key] = preset;
+    setGeocodeCached(key, preset);
     return preset;
   }
 
   // 2. Try Primary Provider: Photon (OSM-based Komoot API)
   try {
-    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(location)}&limit=1`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(1000) }); // Ultra-fast 1s timeout to guarantee < 3s responses
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(trimmed)}&limit=1`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(2000) });
 
     if (res.ok) {
       const data = await res.json();
       const features = data?.features;
-      if (features && features.length > 0) {
+      if (Array.isArray(features) && features.length > 0) {
         const f = features[0];
-        const [lon, lat] = f.geometry.coordinates;
-        const p = f.properties;
-        const city = p.city || p.town || p.village || p.county || p.name || location;
-        const label = [p.name, p.city || p.town || p.village, p.state, p.country]
-          .filter(Boolean).join(", ");
+        const coords = f?.geometry?.coordinates;
+        if (Array.isArray(coords) && coords.length >= 2) {
+          const lon = Number(coords[0]);
+          const lat = Number(coords[1]);
+          if (isValidCoords(lat, lon)) {
+            const p = f.properties || {};
+            const city = p.city || p.town || p.village || p.county || p.name || trimmed;
+            const label = [p.name, p.city || p.town || p.village, p.state, p.country]
+              .filter(Boolean).join(", ");
 
-        const result = { lat, lon, label, city };
-        geocodeCache[key] = result;
-        return result;
+            const result = { lat, lon, label, city };
+            setGeocodeCached(key, result);
+            return result;
+          }
+        }
       }
     }
   } catch (err) {
@@ -249,26 +311,28 @@ export async function geocodeCity(location) {
 
   // 3. Try Backup Provider: Nominatim (Official OpenStreetMap search API) for real location mapping
   try {
-    const fallbackUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(location)}&format=json&limit=1&addressdetails=1`;
+    const fallbackUrl = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(trimmed)}&format=json&limit=1&addressdetails=1`;
     const res = await fetch(fallbackUrl, {
       headers: {
-        "User-Agent": "SmartServiceFinder/1.0 (harshavardhan2025/Smart-Service-Finder)"
+        "User-Agent": "WorkzyServiceFinder/1.0"
       },
-      signal: AbortSignal.timeout(1000) // Ultra-fast 1s timeout
+      signal: AbortSignal.timeout(2000)
     });
 
     if (res.ok) {
       const data = await res.json();
-      if (data && data.length > 0) {
+      if (Array.isArray(data) && data.length > 0) {
         const item = data[0];
-        const lat = parseFloat(item.lat);
-        const lon = parseFloat(item.lon);
-        const label = item.display_name;
-        const city = item.address?.city || item.address?.town || item.address?.village || item.address?.county || location;
+        const lat = Number.parseFloat(item.lat);
+        const lon = Number.parseFloat(item.lon);
+        if (isValidCoords(lat, lon)) {
+          const label = item.display_name || trimmed;
+          const city = item.address?.city || item.address?.town || item.address?.village || item.address?.county || trimmed;
 
-        const result = { lat, lon, label, city };
-        geocodeCache[key] = result;
-        return result;
+          const result = { lat, lon, label, city };
+          setGeocodeCached(key, result);
+          return result;
+        }
       }
     }
   } catch (err) {

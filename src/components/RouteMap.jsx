@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { FaExclamationTriangle, FaHardHat, FaHome } from "react-icons/fa";
 import L from "leaflet";
 import { MapContainer, TileLayer, Marker, Popup, Polyline, useMap } from "react-leaflet";
 import "leaflet/dist/leaflet.css";
@@ -121,7 +122,7 @@ const RouteMap = ({ startAddress, endAddress }) => {
   if (error && !posA && !posB) {
     return (
       <div style={{ height: 260, backgroundColor: "var(--danger-light)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--danger)", padding: 20, textAlign: "center", fontSize: 13 }}>
-        ⚠️ <strong>Mapping Unavailable:</strong>&nbsp;{error}
+        <FaExclamationTriangle size={14} style={{ flexShrink: 0 }} /> <strong>Mapping Unavailable:</strong>&nbsp;{error}
       </div>
     );
   }
@@ -146,13 +147,13 @@ const RouteMap = ({ startAddress, endAddress }) => {
 
         {posA && (
           <Marker position={posA} icon={workerIcon}>
-            <Popup><strong>🧑‍🏭 Worker Location</strong><br />{startAddress}</Popup>
+            <Popup><strong><FaHardHat size={12} style={{ verticalAlign: "-1px", marginRight: "4px" }} />Worker Location</strong><br />{startAddress}</Popup>
           </Marker>
         )}
 
         {posB && (
           <Marker position={posB} icon={homeIcon}>
-            <Popup><strong>🏠 Customer Location</strong><br />{endAddress}</Popup>
+            <Popup><strong><FaHome size={12} style={{ verticalAlign: "-1px", marginRight: "4px" }} />Customer Location</strong><br />{endAddress}</Popup>
           </Marker>
         )}
 

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FaMicrophone, FaSearch, FaMap } from "react-icons/fa";
+import { FaMicrophone, FaSearch, FaMap, FaMapMarkerAlt, FaTools } from "react-icons/fa";
 import { useNavigate } from "react-router-dom";
 import MapPicker from "./MapPicker";
 
@@ -135,7 +135,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
 
   return (
     <div className="service-search-container" ref={containerRef} style={{ padding: "16px 18px", margin: "0", background: "var(--bg-card)", border: "1.5px solid var(--border-color)", borderRadius: "18px", boxShadow: "var(--card-shadow)", backdropFilter: "blur(16px)", width: "100%", boxSizing: "border-box", ...style }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "var(--fs-xs, 12px)", flexWrap: "wrap", gap: "8px" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "12px", flexWrap: "wrap", gap: "8px" }}>
         <p style={{ margin: 0, fontSize: "14px", color: "var(--text-main)", fontWeight: 700, display: "flex", alignItems: "center", gap: "8px", letterSpacing: "0.2px" }}>
           <FaSearch size={15} style={{ color: "#0284c7" }} /> Search Services or Workers
         </p>
@@ -160,7 +160,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
           onMouseEnter={(e) => e.currentTarget.style.transform = "scale(1.03)"}
           onMouseLeave={(e) => e.currentTarget.style.transform = "none"}
         >
-          <span style={{ fontSize: "13px" }}>📍</span>
+          <FaMapMarkerAlt aria-hidden="true" size={12} style={{ color: "var(--primary)" }} />
           {detectedLocation ? detectedLocation.split(",").slice(0, 2).join(",").trim() : "Set Location on Map"}
         </button>
       </div>
@@ -211,7 +211,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
               }}>
                 <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
                   <FaMap size={16} style={{ color: "#0284c7" }} />
-                  <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "var(--text-main, var(--text-main))" }}>
+                  <h3 style={{ margin: 0, fontSize: "15px", fontWeight: 700, color: "var(--text-main)" }}>
                     Select Your Service Location
                   </h3>
                 </div>
@@ -252,7 +252,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
           <input
             id="service-search-input"
             type="text"
-            placeholder={isListening ? "Listening closely... 🎙️" : "e.g. Plumber, Electrician, Doctor..."}
+            placeholder={isListening ? "Listening closely..." : "e.g. Plumber, Electrician, Doctor..."}
             value={value}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
@@ -261,7 +261,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
             style={{
               width: "100%",
               padding: "12px 48px 12px 16px",
-              borderRadius: "var(--fs-xs, 12px)",
+              borderRadius: "12px",
               border: isListening ? "2px solid var(--danger)" : "1.5px solid var(--border-color)",
               backgroundColor: "var(--bg-card-hover)",
               color: "var(--text-main)",
@@ -279,7 +279,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
             type="button"
             onClick={handleVoiceClick}
             aria-label={isListening ? "Stop voice search" : "Start voice search"}
-            title={isListening ? "Listening... Click to stop" : "Voice Search 🎙️"}
+            title={isListening ? "Listening... Click to stop" : "Voice Search"}
             style={{
               position: "absolute",
               right: "10px",
@@ -356,7 +356,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
                   onMouseEnter={(e) => (e.currentTarget.style.background = "var(--primary-light)")}
                   onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                 >
-                  <span style={{ fontSize: "16px" }}>🛠️</span>
+                  <FaTools aria-hidden="true" size={13} style={{ color: "var(--primary)", flexShrink: 0 }} />
                   {s}
                 </li>
               ))}
@@ -371,7 +371,7 @@ function LocationSearch({ value, onChange, onSearch, detectedLocation, onLocatio
           aria-label="Search services"
           style={{
             padding: "12px 24px",
-            borderRadius: "var(--fs-xs, 12px)",
+            borderRadius: "12px",
             background: "linear-gradient(135deg, #0284c7 0%, #0369a1 100%)",
             color: "#ffffff",
             border: "none",

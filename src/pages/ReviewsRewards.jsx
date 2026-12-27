@@ -49,7 +49,7 @@ const REWARDS = [
     title: "₹100 Payment Cashback",
     points: 200,
     icon: FaCoins,
-    color: "var(--warning)",
+    color: "var(--accent-text)",
     bg: "#fffbeb",
     desc: "Get cashback on your next payment",
     type: "payment_cashback",
@@ -60,7 +60,7 @@ const REWARDS = [
     title: "VIP Worker Access",
     points: 300,
     icon: FaCrown,
-    color: "#7c3aed",
+    color: "var(--primary)",
     bg: "#f5f3ff",
     desc: "Access top-rated premium workers",
     type: "vip_access",
@@ -170,7 +170,7 @@ function StarSlider({ value, onChange, disabled = false }) {
               ★
             </button>
           ))}
-          <span style={{ marginLeft: "7px", fontWeight: 800, fontSize: "14px", color: "var(--warning)", whiteSpace: "nowrap" }}>
+          <span style={{ marginLeft: "7px", fontWeight: 800, fontSize: "14px", color: "var(--accent-text)", whiteSpace: "nowrap" }}>
             ({rating} Star{rating > 1 ? "s" : ""})
           </span>
         </div>
@@ -256,12 +256,13 @@ function ReviewsRewards() {
       setLoading(true);
       setLoadError("");
       try {
+        const token = sessionStorage.getItem("authToken") || "";
         const [reviewsResponse, bookingsResponse] = await Promise.all([
-          fetch(`/api/reviews?customer_name=${encodeURIComponent(customerName)}`, {
+          fetch(`/api/reviews?customer_id=${encodeURIComponent(customerId)}`, {
             headers: { Accept: "application/json" },
           }),
           fetch(`/api/bookings?customer_id=${encodeURIComponent(customerId)}`, {
-            headers: { Accept: "application/json" },
+            headers: { Accept: "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
           }),
         ]);
 
@@ -353,7 +354,7 @@ function ReviewsRewards() {
   const submitReview = async (booking) => {
     const bookingId = normalizeId(getId(booking));
     if (!bookingId) {
-      showToast("❌ Invalid booking. Review cannot be submitted.");
+      showToast("Invalid booking. Review cannot be submitted.");
       return;
     }
     if (submittingReviews[bookingId]) return;
@@ -362,11 +363,11 @@ function ReviewsRewards() {
       (review) => normalizeId(review?.booking_id) === bookingId
     );
     if (alreadyReviewed) {
-      showToast("✅ This booking has already been reviewed.");
+      showToast("This booking has already been reviewed.");
       return;
     }
     if (!isCompletedBooking(booking)) {
-      showToast("❌ You can review only completed services.");
+      showToast("You can review only completed services.");
       return;
     }
 
@@ -434,17 +435,17 @@ function ReviewsRewards() {
       } catch (walletError) {
         console.error("Wallet reward failed after review:", walletError);
         showToast(
-          `⚠️ Review submitted successfully, but ₹${POINTS_PER_REVIEW} wallet cashback could not be added.`
+          `Review submitted successfully, but ₹${POINTS_PER_REVIEW} wallet cashback could not be added.`
         );
         return;
       }
 
       showToast(
-        `✅ Review submitted! +${POINTS_PER_REVIEW} points and ₹${POINTS_PER_REVIEW} wallet cashback added.`
+        `Review submitted! +${POINTS_PER_REVIEW} points and ₹${POINTS_PER_REVIEW} wallet cashback added.`
       );
     } catch (error) {
       console.error("Review submission failed:", error);
-      showToast(`❌ ${error?.message || "Review submission failed."}`);
+      showToast(`${error?.message || "Review submission failed."}`);
     } finally {
       setSubmittingReviews((prev) => ({ ...prev, [bookingId]: false }));
     }
@@ -461,11 +462,11 @@ function ReviewsRewards() {
 
     const alreadyRedeemed = redeemedRewards.some((item) => String(item?.id) === rewardId);
     if (alreadyRedeemed) {
-      showToast("✅ This reward has already been redeemed.");
+      showToast("This reward has already been redeemed.");
       return;
     }
     if (availablePoints < Number(reward.points)) {
-      showToast(`❌ You need ${Number(reward.points) - availablePoints} more points.`);
+      showToast(`You need ${Number(reward.points) - availablePoints} more points.`);
       return;
     }
 
@@ -478,13 +479,13 @@ function ReviewsRewards() {
           `Redeemed Reward: ${reward.title}`,
           "Reward Cashback"
         );
-        showToast(`✅ ${reward.title} redeemed! ₹${reward.amount} added to your wallet.`);
+        showToast(`${reward.title} redeemed! ₹${reward.amount} added to your wallet.`);
       } else if (reward.type === "booking_discount") {
-        showToast(`🎟️ ${reward.title} redeemed successfully.`);
+        showToast(`${reward.title} redeemed successfully.`);
       } else if (reward.type === "priority_slot") {
-        showToast(`⚡ ${reward.title} redeemed successfully.`);
+        showToast(`${reward.title} redeemed successfully.`);
       } else if (reward.type === "vip_access") {
-        showToast(`👑 ${reward.title} redeemed successfully.`);
+        showToast(`${reward.title} redeemed successfully.`);
       }
 
       setRedeemedRewards((prev) => [
@@ -500,7 +501,7 @@ function ReviewsRewards() {
       ]);
     } catch (error) {
       console.error("Reward redemption failed:", error);
-      showToast(`❌ ${error?.message || "Reward redemption failed. Your points were not deducted."}`);
+      showToast(`${error?.message || "Reward redemption failed. Your points were not deducted."}`);
     } finally {
       setRedeemingRewards((prev) => ({ ...prev, [rewardId]: false }));
     }
@@ -576,18 +577,18 @@ function ReviewsRewards() {
       >
         <div
           style={{
-            background: "linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%)",
+            background: "linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%)",
             padding: "40px 24px 30px",
             color: "white",
           }}
         >
-          <div style={{ maxWidth: "750px", margin: "0 auto" }}>
+          <div style={{ maxWidth: "780px", width: "100%", margin: "0 auto" }}>
             <div style={{ width: "180px", height: "14px", borderRadius: "10px", background: "rgba(255,255,255,.15)", marginBottom: "18px" }} />
-            <div style={{ width: "300px", height: "32px", borderRadius: "10px", background: "rgba(255,255,255,.15)", marginBottom: "var(--fs-xs, 12px)" }} />
+            <div style={{ width: "300px", height: "32px", borderRadius: "10px", background: "rgba(255,255,255,.15)", marginBottom: "12px" }} />
             <div style={{ width: "430px", maxWidth: "90%", height: "13px", borderRadius: "10px", background: "rgba(255,255,255,.12)" }} />
           </div>
         </div>
-        <div style={{ maxWidth: "750px", margin: "0 auto", padding: "28px 20px" }}>
+        <div style={{ maxWidth: "780px", width: "100%", margin: "0 auto", padding: "28px clamp(16px, 2.5vw, 24px)", boxSizing: "border-box" }}>
           {[1, 2, 3].map((item) => (
             <div
               key={item}
@@ -653,16 +654,16 @@ function ReviewsRewards() {
       {/* Header */}
       <header
         style={{
-          background: "linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%)",
+          background: "linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%)",
           color: "white",
           padding: "40px 24px 30px 24px",
         }}
       >
-        <div style={{ maxWidth: "750px", margin: "0 auto" }}>
+        <div style={{ maxWidth: "780px", width: "100%", margin: "0 auto" }}>
           <Link
             to="/"
             style={{
-              color: "#c4b5fd",
+              color: "rgba(255, 255, 255, 0.88)",
               textDecoration: "none",
               fontSize: "14px",
               display: "inline-flex",
@@ -677,21 +678,21 @@ function ReviewsRewards() {
           <h1 style={{ margin: "0 0 6px 0", fontSize: "28px", fontWeight: 800 }}>
             <span style={{ display: "inline-flex", alignItems: "center", gap: "8px" }}><FaGift /> Reviews & Rewards</span>
           </h1>
-          <p style={{ margin: 0, color: "#c4b5fd", fontSize: "14px", lineHeight: 1.5 }}>
-            Review your completed services — earn points — redeem on bookings & payments!
+          <p style={{ margin: 0, color: "rgba(255, 255, 255, 0.88)", fontSize: "14px", lineHeight: 1.5 }}>
+            Review completed services to earn points and unlock rewards.
           </p>
         </div>
       </header>
 
-      <main className="dashboard-content" style={{ maxWidth: "750px", margin: "0 auto", padding: "28px 20px 50px" }}>
+      <main className="dashboard-content" style={{ maxWidth: "780px", width: "100%", margin: "0 auto", padding: "28px clamp(16px, 2.5vw, 24px) 50px", boxSizing: "border-box" }}>
         
         {/* Load Error */}
         {loadError && (
           <div
             style={{
-              background: "#fff7ed",
-              border: "1px solid #fed7aa",
-              color: "#c2410c",
+              background: "var(--warning-light)",
+              border: "1px solid var(--warning-border)",
+              color: "var(--text-warning)",
               padding: "12px 15px",
               borderRadius: "10px",
               marginBottom: "20px",
@@ -699,16 +700,16 @@ function ReviewsRewards() {
               fontWeight: 600,
             }}
           >
-            ⚠️ {loadError}
+            {loadError}
           </div>
         )}
 
         {/* Points Dashboard */}
         <section
           style={{
-            background: "linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%)",
+            background: "linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%)",
             borderRadius: "17px",
-            padding: "var(--fs-xl, 24px)",
+            padding: "24px",
             color: "white",
             marginBottom: "28px",
             boxShadow: "0 9px 26px rgba(124,58,237,.25)",
@@ -860,7 +861,7 @@ function ReviewsRewards() {
                         padding: "10px 20px",
                         background: isSubmitting
                           ? "#94a3b8"
-                          : "linear-gradient(135deg, #7c3aed, #4c1d95)",
+                          : "linear-gradient(135deg, var(--primary), var(--primary-dark))",
                         color: "white",
                         border: "none",
                         borderBottom: isSubmitting ? "none" : "3px solid #3b0764",
@@ -986,7 +987,7 @@ function ReviewsRewards() {
               </div>
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)" }}>
+            <div style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
               {filteredReviews.map((r) => {
                 const sentiment = getSentiment(r);
                 return (
@@ -995,7 +996,7 @@ function ReviewsRewards() {
                     className="past-review-card"
                     style={{
                       backgroundColor: "var(--bg-card)",
-                      borderRadius: "var(--fs-xs, 12px)",
+                      borderRadius: "12px",
                       padding: "16px 20px",
                       border: "1px solid var(--border-color)",
                       boxShadow: "0 2px 8px rgba(0,0,0,0.05)",
@@ -1023,7 +1024,7 @@ function ReviewsRewards() {
                     </div>
 
                     <div style={{ marginTop: "10px", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10 }}>
-                      <span style={{ color: "var(--warning)", fontSize: "18px" }}>
+                      <span style={{ color: "var(--accent-text)", fontSize: "18px" }}>
                         {"★".repeat(normalizeRating(r.rating)) + "☆".repeat(5 - normalizeRating(r.rating))}
                       </span>
                       <span style={{ backgroundColor: sentiment.bg, color: sentiment.color, border: `1px solid ${sentiment.border}`, padding: "2px 8px", borderRadius: 12, fontSize: 10, fontWeight: 800 }}>
@@ -1039,12 +1040,12 @@ function ReviewsRewards() {
 
                     {/* Threaded worker response */}
                     {r.reply && (
-                      <div style={{ marginTop: "var(--fs-xs, 12px)", padding: "10px 14px", backgroundColor: "#f5f3ff", borderLeft: "3px solid #8b5cf6", borderRadius: "8px", fontSize: "13px", marginLeft: "10px" }}>
+                      <div style={{ marginTop: "12px", padding: "10px 14px", backgroundColor: "var(--primary-light)", borderLeft: "3px solid #8b5cf6", borderRadius: "8px", fontSize: "13px", marginLeft: "10px" }}>
                         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "4px" }}>
                           <span style={{ fontWeight: 800, color: "#6d28d9" }}><span style={{ display: "inline-flex", alignItems: "center", gap: "6px" }}><FaReply /> Professional Response:</span></span>
                           <span style={{ fontSize: "11px", color: "#8b5cf6" }}><span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaCalendarAlt /> {r.replyDate}</span></span>
                         </div>
-                        <p style={{ margin: 0, color: "#4c1d95", fontStyle: "normal" }}>{r.reply}</p>
+                        <p style={{ margin: 0, color: "var(--primary-dark)", fontStyle: "normal" }}>{r.reply}</p>
                       </div>
                     )}
                   </div>

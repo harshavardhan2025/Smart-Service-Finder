@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate, Link } from "react-router-dom";
-import { FaMicrophone, FaMap, FaStar, FaBolt, FaGift } from "react-icons/fa";
+import { FaMicrophone, FaMap, FaMapMarkerAlt, FaStar, FaBolt, FaGift, FaTools } from "react-icons/fa";
+import { ServiceIcon, stripEmoji } from "./OfficialIcon";
 import { FaWandMagicSparkles } from "react-icons/fa6";
 import MapPicker from "./MapPicker";
 import SkeletonLoader from "./SkeletonLoader";
@@ -385,11 +386,13 @@ function AISmartSearchHub({
     <div
       className="service-search-container fade-in"
       style={{
-        padding: "24px 28px",
-        margin: "16px 20px 20px 20px",
+        padding: "22px clamp(16px, 2.2vw, 28px)",
+        margin: "20px clamp(12px, 2vw, 28px)",
+        width: "auto",
+        maxWidth: "100%",
         background: "var(--bg-card)",
-        border: "1.5px solid var(--border-color)",
-        borderRadius: "var(--fs-xl, 24px)",
+        border: "1px solid var(--border-color)",
+        borderRadius: "20px",
         boxShadow: "var(--shadow-3d)",
         backdropFilter: "var(--blur)",
         display: "flex",
@@ -604,7 +607,7 @@ function SearchHeader({ detectedLocation, onShowMap }) {
         type="button"
         className="search-header-loc-btn"
         onClick={onShowMap}
-        aria-label={detectedLocation ? `📍 ${getShortLocation(detectedLocation)} — change service location` : "📍 Set Location on Map"}
+        aria-label={detectedLocation ? `${getShortLocation(detectedLocation)} — change service location` : "Set Location on Map"}
         style={{
           display: "inline-flex",
           alignItems: "center",
@@ -626,7 +629,7 @@ function SearchHeader({ detectedLocation, onShowMap }) {
           event.currentTarget.style.transform = "none";
         }}
       >
-        <span aria-hidden="true">📍</span>
+        <FaMapMarkerAlt aria-hidden="true" size={12} style={{ color: "var(--primary)" }} />
         {detectedLocation ? getShortLocation(detectedLocation) : "Set Location on Map"}
       </button>
     </div>
@@ -654,7 +657,7 @@ function SearchInput({
         display: "flex",
         alignItems: "center",
         width: "100%",
-        gap: "var(--fs-xs, 12px)",
+        gap: "12px",
         flexWrap: "wrap",
         position: "relative",
       }}
@@ -663,7 +666,7 @@ function SearchInput({
         <input
           id="service-search-input"
           type="text"
-          placeholder={isListening ? "Listening closely... 🎙️" : "Ask Zy AI or type service (e.g. Plumber, Electrician...)"}
+          placeholder={isListening ? "Listening closely..." : "Ask Zy AI or type service (e.g. Plumber, Electrician...)"}
           value={value}
           onChange={onChange}
           onKeyDown={onKeyDown}
@@ -692,7 +695,7 @@ function SearchInput({
           className="search-voice-mic-btn"
           onClick={onVoiceClick}
           aria-label={isListening ? "Stop voice search" : "Start voice search with Zy AI"}
-          title={isListening ? "Listening... Click to stop" : "Voice Search with Zy AI 🎙️"}
+          title={isListening ? "Listening... Click to stop" : "Voice Search with Zy AI"}
           style={{
             position: "absolute",
             right: "8px",
@@ -766,7 +769,7 @@ function SearchInput({
                   event.currentTarget.style.background = "transparent";
                 }}
               >
-                <span style={{ fontSize: "16px" }}>🛠️</span>
+                <FaTools aria-hidden="true" size={13} style={{ color: "var(--primary)", flexShrink: 0 }} />
                 {service}
               </li>
             ))}
@@ -783,15 +786,14 @@ function SearchInput({
         style={{
           padding: "14px 28px",
           borderRadius: "16px",
-          background: "linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%)",
-          color: "#ffffff",
-          border: "none",
-          borderBottom: "4px solid var(--primary-dark)",
+          background: hasSearchValue ? "var(--primary)" : "var(--bg-subtle)",
+          color: hasSearchValue ? "#ffffff" : "var(--text-muted)",
+          border: hasSearchValue ? "none" : "1.5px solid var(--border-color)",
           cursor: hasSearchValue ? "pointer" : "not-allowed",
-          fontWeight: 800,
+          fontWeight: 700,
           fontSize: "14.5px",
           flexShrink: 0,
-          opacity: hasSearchValue ? 1 : 0.55,
+          opacity: 1,
           boxShadow: "0 4px 12px var(--primary-glow)",
           transition: "all 0.15s ease",
         }}
@@ -913,13 +915,15 @@ function QuickSearchChips({ value, onChipClick }) {
           gap: "8px",
           overflowX: "auto",
           flex: 1,
-          padding: "4px 0",
+          padding: "4px 16px",
           scrollBehavior: "smooth",
           scrollbarWidth: "none",
           msOverflowStyle: "none",
           WebkitOverflowScrolling: "touch",
           cursor: "grab",
           userSelect: "none",
+          maskImage: "linear-gradient(to right, transparent 0%, black 18px, black calc(100% - 28px), transparent 100%)",
+          WebkitMaskImage: "linear-gradient(to right, transparent 0%, black 18px, black calc(100% - 28px), transparent 100%)",
         }}
       >
         {QUICK_CHIPS.map((chip, idx) => {
@@ -930,9 +934,11 @@ function QuickSearchChips({ value, onChipClick }) {
               key={chip.query}
               type="button"
               onClick={() => onChipClick(chip.query)}
-              // WCAG 2.5.3: aria-label MUST start with the visible label text
-              aria-label={`${chip.label} — search for ${chip.query}`}
+              aria-label={`${stripEmoji(chip.label)} — search for ${chip.query}`}
               style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
                 padding: "6px 14px",
                 borderRadius: "20px",
                 border: isSelected
@@ -958,7 +964,8 @@ function QuickSearchChips({ value, onChipClick }) {
                 transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
               }}
             >
-              {chip.label}
+              <ServiceIcon name={chip.query} size={12} style={{ opacity: 0.9 }} />
+              {stripEmoji(chip.label)}
             </button>
           );
         })}
@@ -991,7 +998,7 @@ function AIRecommendationCard({
         color: "#ffffff",
         display: "flex",
         flexDirection: "column",
-        gap: "var(--fs-xs, 12px)",
+        gap: "12px",
         transition: "all 0.25s cubic-bezier(0.4, 0, 0.2, 1)",
         minHeight: "auto",
         boxShadow: "0 12px 30px -10px rgba(0, 0, 0, 0.35), 0 0 15px rgba(16, 185, 129, 0.15)",
@@ -1007,7 +1014,7 @@ function AIRecommendationCard({
         event.currentTarget.style.boxShadow = "0 12px 30px -10px rgba(0, 0, 0, 0.35), 0 0 15px rgba(16, 185, 129, 0.15)";
       }}
     >
-      <div style={{ display: "flex", gap: "var(--fs-xs, 12px)", alignItems: "flex-start" }}>
+      <div style={{ display: "flex", gap: "12px", alignItems: "flex-start" }}>
         <div
           className="ai-banner-robot-icon"
           style={{
@@ -1052,7 +1059,7 @@ function AIRecommendationCard({
               marginTop: "4px",
             }}
           >
-            {aiBannerText || (
+            {stripEmoji(aiBannerText) || (
               <>
                 Hey {userName ? userName.split(" ")[0] : "there"}! Based on your location{" "}
                 <strong>{getShortLocation(detectedLocation)}</strong>, Zy found top verified experts, budget-friendly workers, and instant bookings in your area!
@@ -1105,59 +1112,62 @@ function SuggestedWorkers({ isAiLoading, aiSuggestedWorkers, aiBannerExpertsTitl
           display: "block",
         }}
       >
-        {aiBannerExpertsTitle || "🔍 Top Picks Near You:"}
+        {stripEmoji(aiBannerExpertsTitle) || "Top Picks Near You:"}
       </strong>
       <div
         className="zy-hub-grid"
         style={{
-          display: "flex",
-          gap: "10px",
-          flexWrap: "wrap",
-          marginTop: "8px",
+          display: "grid",
+          gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))",
+          gap: "12px",
+          marginTop: "10px",
         }}
       >
-        {aiSuggestedWorkers.map((worker, index) => (
-          <Link
-            key={worker.id || worker._id || `${worker.name}-${index}`}
-            to="/worker"
-            onClick={() => {
-              localStorage.setItem("selected_worker", JSON.stringify(worker));
-            }}
-            style={{ textDecoration: "none" }}
-          >
-            <div
-              className="zy-hub-grid-item"
-              style={{
-                backgroundColor: "rgba(255, 255, 255, 0.07)",
-                backdropFilter: "blur(12px)",
-                padding: "10px 14px",
-                borderRadius: "var(--fs-xs, 12px)",
-                border: "1px solid rgba(255, 255, 255, 0.12)",
-                display: "flex",
-                flexDirection: "column",
-                gap: "2px",
-                minWidth: "150px",
-                cursor: "pointer",
-                transition: "all 0.2s ease",
-              }}
-              onMouseEnter={(event) => {
-                event.currentTarget.style.backgroundColor = "rgba(255, 255, 255, 0.14)";
-                event.currentTarget.style.transform = "translateY(-2px)";
-              }}
-              onMouseLeave={(event) => {
-                event.currentTarget.style.backgroundColor = "rgba(255, 255, 255, 0.07)";
-                event.currentTarget.style.transform = "none";
-              }}
+        {aiSuggestedWorkers.slice(0, 4).map((worker, index) => {
+          const cleanName = String(worker.name || "Service Expert").replace(/\.+$/, "");
+          const rNum = Number(worker.rating);
+          const rLabel = Number.isFinite(rNum) ? rNum.toFixed(1) : "New";
+          return (
+            <Link
+              key={worker.id || worker._id || `${cleanName}-${index}`}
+              to="/worker"
+              onClick={() => localStorage.setItem("selected_worker", JSON.stringify(worker))}
+              style={{ textDecoration: "none", minWidth: 0 }}
             >
-              <span className="zy-hub-grid-name" style={{ fontWeight: 800, fontSize: "13.5px", color: "#ffffff" }}>{worker.name}</span>
-              <span className="zy-hub-grid-role" style={{ fontSize: "var(--fs-sm, 14px)", color: "#94a3b8", fontWeight: 500 }}>{worker.service}</span>
-              <span className="zy-hub-grid-rating" style={{ fontSize: "var(--fs-sm, 14px)", color: "#fbbf24", fontWeight: 800, display: "flex", alignItems: "center", gap: "4px", marginTop: "1px" }}>
-                <FaStar style={{ fontSize: "10px", color: "#fbbf24" }} />
-                {worker.rating}
-              </span>
-            </div>
-          </Link>
-        ))}
+              <div
+                className="zy-hub-grid-item"
+                style={{
+                  backgroundColor: "rgba(255, 255, 255, 0.08)",
+                  backdropFilter: "blur(12px)",
+                  padding: "12px 14px",
+                  borderRadius: "12px",
+                  border: "1px solid rgba(255, 255, 255, 0.14)",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "4px",
+                  height: "100%",
+                  cursor: "pointer",
+                  transition: "all 0.2s ease",
+                }}
+                onMouseEnter={(event) => {
+                  event.currentTarget.style.backgroundColor = "rgba(255, 255, 255, 0.15)";
+                  event.currentTarget.style.transform = "translateY(-2px)";
+                }}
+                onMouseLeave={(event) => {
+                  event.currentTarget.style.backgroundColor = "rgba(255, 255, 255, 0.08)";
+                  event.currentTarget.style.transform = "none";
+                }}
+              >
+                <span className="zy-hub-grid-name line-clamp-1" style={{ fontWeight: 700, fontSize: "14px", color: "#ffffff" }}>{cleanName}</span>
+                <span className="zy-hub-grid-role line-clamp-1" style={{ fontSize: "12px", color: "rgba(226, 232, 240, 0.85)", fontWeight: 500 }}>{worker.service}</span>
+                <span className="zy-hub-grid-rating" style={{ fontSize: "12.5px", color: "#fcd34d", fontWeight: 700, display: "inline-flex", alignItems: "center", gap: "4px", marginTop: "2px" }}>
+                  <FaStar style={{ fontSize: "11px", color: "#fbbf24" }} />
+                  {rLabel}
+                </span>
+              </div>
+            </Link>
+          );
+        })}
       </div>
     </div>
   );
@@ -1177,7 +1187,7 @@ function LocationBonuses({
       className="ai-banner-bonuses"
       style={{
         marginTop: "4px",
-        paddingTop: "var(--fs-xs, 12px)",
+        paddingTop: "12px",
         borderTop: "1px solid rgba(255, 255, 255, 0.1)",
         display: "flex",
         alignItems: "center",
@@ -1207,7 +1217,7 @@ function LocationBonuses({
             marginTop: "1px",
           }}
         >
-          {aiBannerBonusText || (
+          {stripEmoji(aiBannerBonusText) || (
             <>
               Zy found{" "}
               {availablePlansCount > 0 && (

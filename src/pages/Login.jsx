@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import Navbar from "../components/Navbar";
-import { FaEye, FaEyeSlash, FaUser, FaHardHat, FaChevronDown, FaChevronUp, FaShieldAlt, FaLock, FaEnvelope } from "react-icons/fa";
+import { FaEye, FaEyeSlash, FaUser, FaHardHat, FaChevronDown, FaChevronUp, FaShieldAlt, FaLock, FaEnvelope, FaSearch, FaTools, FaBan, FaTimesCircle, FaExclamationTriangle, FaCheckCircle, FaHeart } from "react-icons/fa";
 import { fetchAllWorkersCached } from "../utils/workerService";
 import safeJson from "../utils/safeJson";
 import { useGoogleLogin } from "@react-oauth/google";
@@ -45,51 +45,51 @@ function LoginResultPopup({ popup, onClose, onSwitchTab, onOpenJoinForm, navigat
 
   const config = {
     not_found: {
-      icon: "🔍",
+      icon: <FaSearch size={36} style={{ color: "#b45309" }} />,
       title: popup.title || "Account Not Found",
       titleColor: "#b45309",
       bg: "#fffbeb",
       border: "#fde68a",
-      primaryBtnText: "📝 Create a New Account",
+      primaryBtnText: "Create a New Account",
       primaryAction: () => { onClose(); navigate("/signup"); },
       secondaryBtnText: "Try Again",
       secondaryAction: onClose,
     },
     not_provider: {
-      icon: "🛠️",
+      icon: <FaTools size={36} style={{ color: "#1e3a8a" }} />,
       title: popup.title || "No Provider Account Found",
       titleColor: "#1e3a8a",
       bg: "#eff6ff",
       border: "#bfdbfe",
-      primaryBtnText: "🛠️ Register as Service Provider",
+      primaryBtnText: "Register as Service Provider",
       primaryAction: () => { onClose(); onOpenJoinForm(); },
-      secondaryBtnText: "👤 Sign In as Customer",
+      secondaryBtnText: "Sign In as Customer",
       secondaryAction: () => { onClose(); onSwitchTab("user"); },
     },
     worker_only: {
-      icon: "🛠️",
+      icon: <FaTools size={36} style={{ color: "#065f46" }} />,
       title: popup.title || "Service Provider Account",
       titleColor: "#065f46",
       bg: "#ecfdf5",
       border: "#a7f3d0",
-      primaryBtnText: "🛠️ Switch to Service Provider Tab",
+      primaryBtnText: "Switch to Service Provider Tab",
       primaryAction: () => { onClose(); onSwitchTab("provider"); },
       secondaryBtnText: "Close",
       secondaryAction: onClose,
     },
     blocked: {
-      icon: "🚫",
+      icon: <FaBan size={36} style={{ color: "#991b1b" }} />,
       title: popup.title || "Account Blocked",
       titleColor: "#991b1b",
       bg: "#fef2f2",
       border: "#fecaca",
-      primaryBtnText: "📞 Contact Support",
+      primaryBtnText: "Contact Support",
       primaryAction: () => { onClose(); navigate("/support"); },
       secondaryBtnText: "Close",
       secondaryAction: onClose,
     },
     error: {
-      icon: "❌",
+      icon: <FaTimesCircle size={36} style={{ color: "#991b1b" }} />,
       title: popup.title || "Sign In Failed",
       titleColor: "#991b1b",
       bg: "#fef2f2",
@@ -98,7 +98,7 @@ function LoginResultPopup({ popup, onClose, onSwitchTab, onOpenJoinForm, navigat
       primaryAction: onClose,
     }
   }[popup.type] || {
-    icon: "⚠️",
+    icon: <FaExclamationTriangle size={36} style={{ color: "#92400e" }} />,
     title: popup.title || "Notice",
     titleColor: "#92400e",
     bg: "#fffbeb",
@@ -116,7 +116,7 @@ function LoginResultPopup({ popup, onClose, onSwitchTab, onOpenJoinForm, navigat
       <div style={{
         background: "var(--bg-card, #ffffff)",
         border: `2px solid ${config.border}`,
-        borderRadius: "var(--fs-xl, 24px)", padding: "40px 36px", maxWidth: "420px", width: "100%",
+        borderRadius: "24px", padding: "40px 36px", maxWidth: "420px", width: "100%",
         textAlign: "center", boxShadow: "0 25px 80px rgba(0,0,0,0.25)",
         animation: "loginPopIn 0.35s cubic-bezier(0.34, 1.56, 0.64, 1) both"
       }}>
@@ -134,7 +134,7 @@ function LoginResultPopup({ popup, onClose, onSwitchTab, onOpenJoinForm, navigat
             <button
               onClick={config.primaryAction}
               style={{
-                background: "linear-gradient(135deg, #1e3a5f 0%, #2d5a9e 100%)",
+                background: "linear-gradient(135deg, #1e3a5f 0%, var(--primary) 100%)",
                 color: "white", border: "none", borderRadius: "14px",
                 padding: "14px 24px", fontSize: "14px", fontWeight: 700,
                 cursor: "pointer", boxShadow: "0 6px 20px rgba(30, 58, 95, 0.3)",
@@ -166,14 +166,14 @@ function LoginResultPopup({ popup, onClose, onSwitchTab, onOpenJoinForm, navigat
 // ── Shared status banner ─────────────────────────────────────────────────
 const StatusBanner = ({ status }) => status ? (
   <div style={{
-    padding: "12px 16px", borderRadius: "var(--fs-xs, 12px)", marginBottom: "16px",
+    padding: "12px 16px", borderRadius: "12px", marginBottom: "16px",
     fontSize: "13px", fontWeight: 600, display: "flex", alignItems: "center", gap: "10px",
     animation: "loginFadeIn 0.3s ease-out forwards",
     backgroundColor: status.type === "success" ? "rgba(22, 163, 74, 0.08)" : "rgba(220, 38, 38, 0.06)",
     color: status.type === "success" ? "#15803d" : "#dc2626",
     border: `1px solid ${status.type === "success" ? "rgba(22, 163, 74, 0.2)" : "rgba(220, 38, 38, 0.15)"}`,
   }}>
-    <span style={{ fontSize: "16px", flexShrink: 0 }}>{status.type === "success" ? "✅" : "❌"}</span>
+    {status.type === "success" ? <FaCheckCircle size={15} style={{ flexShrink: 0 }} /> : <FaTimesCircle size={15} style={{ flexShrink: 0 }} />}
     <span style={{ lineHeight: 1.5 }}>{status.message}</span>
   </div>
 ) : null;
@@ -194,7 +194,7 @@ const Spinner = () => (
 );
 
 // ── Shared Input Field Component ──────────────────────────────────────────
-const InputField = ({ icon: Icon, label, id, type = "text", placeholder, value, onChange, error, children, ...rest }) => (
+const InputField = ({ icon: Icon, label, id, type = "text", placeholder, value, onChange, error, children, style: customStyle, ...rest }) => (
   <div style={{ display: "flex", flexDirection: "column", gap: "4px" }}>
     <label htmlFor={id} style={{ fontSize: "13px", fontWeight: 700, color: "var(--text-main)", letterSpacing: "0.3px", textTransform: "uppercase" }}>
       {label}
@@ -217,15 +217,16 @@ const InputField = ({ icon: Icon, label, id, type = "text", placeholder, value, 
         style={{
           width: "100%", boxSizing: "border-box",
           padding: Icon ? "10px 14px 10px 40px" : "10px 14px",
-          borderRadius: "var(--fs-xs, 12px)",
-          border: error ? "2px solid rgba(220, 38, 38, 0.3)" : "2px solid var(--border, #e2e8f0)",
+          borderRadius: "12px",
+          border: error ? "1.5px solid var(--danger)" : "1.5px solid var(--border-strong)",
           background: "var(--bg-card, #ffffff)",
           color: "var(--text-main)",
           fontSize: "14px", fontWeight: 500,
           outline: "none",
           transition: "all 0.2s ease",
+          ...customStyle,
         }}
-        onFocus={(e) => { e.target.style.borderColor = "#2d5a9e"; e.target.style.boxShadow = "0 0 0 3px rgba(45, 90, 158, 0.1)"; }}
+        onFocus={(e) => { e.target.style.borderColor = "var(--primary)"; e.target.style.boxShadow = "0 0 0 3px rgba(45, 90, 158, 0.1)"; }}
         onBlur={(e) => { e.target.style.borderColor = error ? "rgba(220, 38, 38, 0.3)" : "var(--border, #e2e8f0)"; e.target.style.boxShadow = "none"; }}
         {...rest}
       />
@@ -314,7 +315,7 @@ function Login() {
   // ── Google OAuth handler ─────────────────────────────────────────────────
   const handleGoogleLoginWithToken = async (accessToken, targetLoginAs = "user") => {
     setIsLoading(true);
-    setLoginStatus({ type: "success", message: "Verifying Google Authentication... 🔑" });
+    setLoginStatus({ type: "success", message: "Verifying Google Authentication..." });
     try {
       const response = await fetch("/api/auth/google", {
         method: "POST",
@@ -384,8 +385,8 @@ function Login() {
   // ── Shared session writer ────────────────────────────────────────────────
   const handleLoginSuccess = (data, forcedContext = null) => {
     const user = data.user;
-    if (!user) {
-      setLoginStatus({ type: "error", message: "Authentication response is missing user data." });
+    if (!user || !data.token) {
+      setLoginStatus({ type: "error", message: "Authentication response is missing user data or token." });
       setIsLoading(false);
       return;
     }
@@ -441,14 +442,14 @@ function Login() {
 
     // ── Redirect logic ────────────────────────────────────────────────────
     if (activeRole === "admin" || user.role === "admin") {
-      setLoginStatus({ type: "success", message: "Welcome Administrator! Redirecting... 👑" });
+      setLoginStatus({ type: "success", message: "Welcome Administrator! Redirecting..." });
       setTimeout(() => navigate("/admin-dashboard"), 800);
     } else if (activeRole === "worker" || context === "provider") {
-      setLoginStatus({ type: "success", message: `Welcome ${user.name}! Redirecting to worker dashboard... 🛠️` });
+      setLoginStatus({ type: "success", message: `Welcome ${user.name}! Redirecting to worker dashboard...` });
       setTimeout(() => navigate("/worker-dashboard"), 800);
     } else {
       // Regular user / Customer
-      setLoginStatus({ type: "success", message: `Welcome ${user.name}! Redirecting... 🎉` });
+      setLoginStatus({ type: "success", message: `Welcome ${user.name}! Redirecting...` });
       if (user.city) {
         sessionStorage.setItem("userCity", user.city);
         localStorage.setItem("userCity", user.city);
@@ -592,7 +593,7 @@ function Login() {
           setJoinStatus({ type: "error", message: joinData.error || "Registration failed. Please try again." });
           return;
         }
-        setJoinStatus({ type: "success", message: `🎉 Service provider profile created! Logging you in...` });
+        setJoinStatus({ type: "success", message: `Service provider profile created! Logging you in...` });
         setTimeout(() => {
           setIsJoining(false);
           handleLoginSuccess(joinData, "provider");
@@ -607,7 +608,7 @@ function Login() {
       }
 
       // New account created — auto-login
-      setJoinStatus({ type: "success", message: `🎉 Worker account created for ${joinName.trim()}! Logging you in...` });
+      setJoinStatus({ type: "success", message: `Worker account created for ${joinName.trim()}! Logging you in...` });
       setTimeout(() => {
         setIsJoining(false);
         // For new registration, we need to login since register doesn't return a session
@@ -666,13 +667,13 @@ function Login() {
     pendingGoogleFlowRef.current = targetLoginAs;
     sessionStorage.setItem("pendingGoogleFlow", targetLoginAs);
     setIsLoading(true);
-    setLoginStatus({ type: "success", message: "Connecting to Google... 🔑" });
+    setLoginStatus({ type: "success", message: "Connecting to Google..." });
     googleLogin();
   };
 
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "var(--bg-main, var(--bg-main))" }}>
+    <div style={{ minHeight: "100vh", display: "flex", flexDirection: "column", background: "var(--bg-main)" }}>
       <Navbar />
 
       <div style={{
@@ -702,7 +703,7 @@ function Login() {
         </div>
 
         <div style={{
-          display: "flex", width: "100%", maxWidth: isMobile ? "340px" : "760px",
+          display: "flex", width: "100%", maxWidth: isMobile ? "94%" : "780px",
           borderRadius: "20px", overflow: "hidden",
           boxShadow: "0 25px 80px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.05)",
           position: "relative", zIndex: 1,
@@ -712,7 +713,7 @@ function Login() {
           {/* ── Left Panel (Desktop Only) ────────────────────────────── */}
           {!isMobile && (
             <div style={{
-              width: "280px", flexShrink: 0,
+              width: "290px", flexShrink: 0,
               background: "linear-gradient(135deg, #0c1929 0%, #1a365d 50%, #1e3a5f 100%)",
               padding: "24px 20px", display: "flex", flexDirection: "column",
               justifyContent: "center", position: "relative", overflow: "hidden",
@@ -732,7 +733,7 @@ function Login() {
 
               <div style={{ position: "relative", zIndex: 1 }}>
                 <div style={{
-                  width: "44px", height: "44px", borderRadius: "var(--fs-xs, 12px)",
+                  width: "44px", height: "44px", borderRadius: "12px",
                   background: "linear-gradient(135deg, #dfb453 0%, #f1a829 100%)",
                   display: "flex", alignItems: "center", justifyContent: "center",
                   marginBottom: "16px", boxShadow: "0 6px 18px rgba(223, 180, 83, 0.3)",
@@ -812,7 +813,7 @@ function Login() {
                   flex: 1, padding: "12px 8px", border: "none", borderRadius: "11px",
                   fontWeight: 700, fontSize: "13px", cursor: "pointer", transition: "all 0.3s cubic-bezier(0.4, 0, 0.2, 1)",
                   display: "flex", alignItems: "center", justifyContent: "center", gap: "8px",
-                  background: activeTab === "user" ? "linear-gradient(135deg, #1e3a5f 0%, #2d5a9e 100%)" : "transparent",
+                  background: activeTab === "user" ? "linear-gradient(135deg, #1e3a5f 0%, var(--primary) 100%)" : "transparent",
                   color: activeTab === "user" ? "white" : "var(--text-muted)",
                   boxShadow: activeTab === "user" ? "0 4px 16px rgba(30, 58, 95, 0.3)" : "none",
                 }}
@@ -845,7 +846,7 @@ function Login() {
             ════════════════════════════════════════════════════════ */}
             {activeTab === "user" && (
               <>
-                <form onSubmit={handleUserLogin} style={{ display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)" }}>
+                <form onSubmit={handleUserLogin} style={{ display: "flex", flexDirection: "column", gap: "12px" }}>
                   <InputField
                     icon={FaEnvelope}
                     label="Email Address"
@@ -888,11 +889,11 @@ function Login() {
                     type="submit"
                     disabled={isLoading}
                     style={{
-                      padding: "var(--fs-xs, 12px)", fontSize: "15px", fontWeight: 700, marginTop: "2px",
+                      padding: "12px", fontSize: "15px", fontWeight: 700, marginTop: "2px",
                       width: "100%", border: "none", borderRadius: "14px",
                       cursor: isLoading ? "not-allowed" : "pointer",
                       opacity: isLoading ? 0.7 : 1,
-                      background: "linear-gradient(135deg, #1e3a5f 0%, #2d5a9e 100%)",
+                      background: "linear-gradient(135deg, #1e3a5f 0%, var(--primary) 100%)",
                       color: "white",
                       boxShadow: "0 8px 28px rgba(30, 58, 95, 0.3)",
                       transition: "all 0.3s ease",
@@ -914,7 +915,7 @@ function Login() {
                   type="button"
                   onClick={() => handleGoogleSignIn("user_login")}
                   style={{
-                    padding: "var(--fs-xs, 12px)", fontSize: "14px", fontWeight: 600, width: "100%",
+                    padding: "12px", fontSize: "14px", fontWeight: 600, width: "100%",
                     display: "flex", justifyContent: "center", alignItems: "center", gap: "10px",
                     borderRadius: "14px", cursor: "pointer",
                     background: "var(--bg-card, #ffffff)",
@@ -931,7 +932,7 @@ function Login() {
 
                 <p style={{ textAlign: "center", marginTop: "16px", fontSize: "14px", color: "var(--text-muted)" }}>
                   Don't have an account?{" "}
-                  <Link to="/signup" style={{ color: "#2d5a9e", fontWeight: 700, textDecoration: "none" }}>Create Account</Link>
+                  <Link to="/signup" style={{ color: "var(--primary)", fontWeight: 700, textDecoration: "none" }}>Create Account</Link>
                 </p>
               </>
             )}
@@ -984,7 +985,7 @@ function Login() {
                     type="submit"
                     disabled={isLoading}
                     style={{
-                      padding: "var(--fs-xs, 12px)", fontSize: "15px", fontWeight: 700, marginTop: "2px",
+                      padding: "12px", fontSize: "15px", fontWeight: 700, marginTop: "2px",
                       width: "100%", border: "none", borderRadius: "14px",
                       cursor: isLoading ? "not-allowed" : "pointer",
                       opacity: isLoading ? 0.7 : 1,
@@ -995,7 +996,7 @@ function Login() {
                       letterSpacing: "0.3px",
                     }}
                   >
-                    {isLoading ? <Spinner /> : "🛠️ Sign In as Provider"}
+                    {isLoading ? <Spinner /> : "Sign In as Provider"}
                   </button>
                 </form>
 
@@ -1010,7 +1011,7 @@ function Login() {
                   type="button"
                   onClick={() => handleGoogleSignIn("provider_login")}
                   style={{
-                    padding: "var(--fs-xs, 12px)", fontSize: "14px", fontWeight: 600, width: "100%",
+                    padding: "12px", fontSize: "14px", fontWeight: 600, width: "100%",
                     display: "flex", justifyContent: "center", alignItems: "center", gap: "10px",
                     borderRadius: "14px", cursor: "pointer",
                     background: "var(--bg-card, #ffffff)",
@@ -1061,7 +1062,7 @@ function Login() {
         backgroundColor: "var(--bg-card)", borderTop: "1px solid var(--border)",
         fontWeight: 500,
       }}>
-        © 2026 Workzy Inc. All rights reserved. Made with ❤️ by PS-152 Team.
+        © 2026 Workzy Inc. All rights reserved. Made with <FaHeart aria-label="care" size={12} style={{ color: "var(--danger)", verticalAlign: "-1px", margin: "0 2px" }} /> by PS-152 Team.
       </footer>
 
       <style>{`

@@ -3,6 +3,7 @@ import { Link, useNavigate, useLocation } from "react-router-dom";
 import "../App.css";
 import Sidebar from "./Sidebar";
 import { FaTools, FaTag, FaBell, FaSun, FaMoon, FaUser, FaCrown, FaSignOutAlt, FaBars } from "react-icons/fa";
+import { clearAuthState, getAuthToken } from "../utils/common";
 
 function Navbar() {
   const navigate = useNavigate();
@@ -37,22 +38,29 @@ function Navbar() {
 
   useEffect(() => {
     if (!isLoggedIn) return;
+    const token = getAuthToken();
+    if (!token) return;
+    let stopped = false;
     const fetchNotifications = async () => {
+      if (stopped || document.hidden) return;
       try {
         const userId = sessionStorage.getItem("userId") || "";
-        const token = sessionStorage.getItem("authToken");
-        const res = await fetch(`/api/notifications?role=${userRole}&user_id=${userId}`, {
-          headers: token ? { "Authorization": `Bearer ${token}` } : {}
+        const res = await fetch(`/api/notifications?role=${encodeURIComponent(userRole)}&user_id=${encodeURIComponent(userId)}`, {
+          headers: { Authorization: `Bearer ${token}` }
         });
+        if (res.status === 401 || res.status === 403) {
+          stopped = true;
+          return;
+        }
         if (res.ok) {
           const data = await res.json();
-          setNotifications(data);
+          if (Array.isArray(data)) setNotifications(data);
         }
-      } catch(e) { console.error("Notifications fetch fail"); }
+      } catch (e) { console.error("Notifications fetch fail"); }
     };
     fetchNotifications();
     const timer = setInterval(fetchNotifications, 8000);
-    return () => clearInterval(timer);
+    return () => { stopped = true; clearInterval(timer); };
   }, [isLoggedIn, userRole]);
 
   // Close notification dropdown when clicking outside
@@ -72,9 +80,7 @@ function Navbar() {
   };
 
   const handleLogout = () => {
-    sessionStorage.clear();
-    localStorage.removeItem("manualLocationSet");
-    localStorage.removeItem("authSession");
+    clearAuthState();
 
     // Purge cached AI greetings
     Object.keys(localStorage).forEach(k => {
@@ -103,11 +109,11 @@ function Navbar() {
         <div style={{
           position: "fixed", top: "20px", left: "50%", transform: "translateX(-50%)",
           background: "#1e293b", color: "white", padding: "12px 24px",
-          borderRadius: "var(--fs-xs, 12px)", zIndex: 99999, fontWeight: 700, fontSize: "14px",
+          borderRadius: "12px", zIndex: 99999, fontWeight: 700, fontSize: "14px",
           boxShadow: "0 8px 24px rgba(0,0,0,0.3)", display: "flex", alignItems: "center", gap: "8px",
           animation: "fadeIn 0.2s ease"
         }}>
-          👋 Logged out successfully! Redirecting...
+          Logged out successfully. Redirecting...
         </div>
       )}
 
@@ -285,7 +291,7 @@ function Navbar() {
                     boxSizing: "border-box"
                   }}
                 >
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "var(--fs-xs, 12px)", borderBottom: "1px solid var(--border-color)", paddingBottom: "8px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", borderBottom: "1px solid var(--border-color)", paddingBottom: "8px" }}>
                     <h4 style={{ margin: 0, fontSize: "14px", fontWeight: 800, color: "var(--text-main)" }}>Notifications & Messages</h4>
                     <button
                       onClick={async () => {
@@ -392,7 +398,7 @@ function Navbar() {
                       borderRadius: "20px", border: "1.5px solid var(--border-color)",
                       whiteSpace: "nowrap"
                     }}>
-                      Hi, {displayName} 👋
+                      Hi, {displayName}
                     </span>
                   )}
 
@@ -471,7 +477,7 @@ function Navbar() {
                   </button>
                 </div>
               ) : (
-                <div style={{ display: "flex", gap: "var(--fs-xs, 12px)", alignItems: "center" }}>
+                <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
                   <Link to="/login" style={{ textDecoration: "none" }}>
                     <button
                       style={{
@@ -493,14 +499,14 @@ function Navbar() {
                   <Link to="/signup" style={{ textDecoration: "none" }}>
                     <button
                       style={{
-                        backgroundColor: "var(--text-main)",
-                        color: "var(--bg-card)",
+                        backgroundColor: "var(--primary)",
+                        color: "#ffffff",
                         border: "none",
                         borderRadius: "20px",
                         padding: "8px 20px",
                         fontSize: "14px",
                         fontWeight: 700,
-                        boxShadow: "0 4px 10px rgba(0, 0, 0, 0.15)",
+                        boxShadow: "0 4px 12px var(--primary-glow)",
                         cursor: "pointer",
                         transition: "all 0.2s"
                       }}

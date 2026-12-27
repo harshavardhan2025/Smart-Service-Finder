@@ -1,6 +1,13 @@
 import { useState, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
+  getAuthHeaders,
+  getAuthToken as sharedGetAuthToken,
+  getLocalYMD,
+  parseBookingDateTimeLocal,
+  ACTIVE_BOOKING_STATUSES,
+} from "../utils/common";
+import {
   FaHammer,
   FaWrench,
   FaBolt,
@@ -51,21 +58,22 @@ function MyBookings() {
   const syncBookings = async () => {
     const customerId = sessionStorage.getItem("userId");
     const cName = sessionStorage.getItem("userName") || "Verified Client";
-    if (!customerId) return;
+    if (!customerId || !sharedGetAuthToken()) return;
 
     try {
-      // 🛰️ COMPOSITE SYNCHRONIZATION: Load Bookings & Real Reviews simultaneously!
       const [bResp, rResp] = await Promise.all([
-        fetch(`/api/bookings?customer_id=${customerId}`),
-        fetch(`/api/reviews?customer_name=${encodeURIComponent(cName)}`)
+        fetch(`/api/bookings?customer_id=${encodeURIComponent(customerId)}`, { headers: getAuthHeaders() }),
+        fetch(`/api/reviews?customer_id=${encodeURIComponent(customerId)}`, { headers: getAuthHeaders() })
       ]);
-      const bData = await bResp.json();
-      const rData = await rResp.json();
-
+      const bData = bResp.ok ? await bResp.json() : null;
+      let rData = rResp.ok ? await rResp.json() : null;
       if (Array.isArray(bData)) setLiveBookings(bData);
+      if (!Array.isArray(rData) || rData.length === 0) {
+        const legacyR = await fetch(`/api/reviews?customer_name=${encodeURIComponent(cName)}`).catch(() => null);
+        if (legacyR?.ok) rData = await legacyR.json();
+      }
       if (Array.isArray(rData)) {
-        // Auto-Hydrate accurate reviewed ID matrix flawlessly!
-        const committedIds = new Set(rData.map(r => r.booking_id));
+        const committedIds = new Set(rData.map(r => r.booking_id).filter(Boolean));
         setReviewedIds(committedIds);
       }
     } catch (err) { console.error("Cloud bookings sync failed."); }
@@ -73,9 +81,11 @@ function MyBookings() {
 
   useEffect(() => {
     syncBookings();
-    // Poll every 3 seconds for real-time synchronization
-    const interval = setInterval(syncBookings, 10000); // Scaled sync cycle to 10 seconds to reduce network overhead
+    const interval = setInterval(() => {
+      if (!document.hidden) syncBookings();
+    }, 10000);
     return () => clearInterval(interval);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const [activeComplaintBooking, setActiveComplaintBooking] = useState(null);
@@ -84,7 +94,7 @@ function MyBookings() {
   const [submittingComplaint, setSubmittingComplaint] = useState(false);
 
   const [activeCancelBooking, setActiveCancelBooking] = useState(null);
-  const [cancelReason, setCancelReason] = useState("Scheduler Conflict");
+  const [cancelReason, setCancelReason] = useState("Schedule Conflict");
   const [submittingCancel, setSubmittingCancel] = useState(false);
 
   const [activeRescheduleBooking, setActiveRescheduleBooking] = useState(null);
@@ -207,7 +217,7 @@ function MyBookings() {
       const data = await res.json();
       
       if (!res.ok) {
-        alert(`🛑 Cancellation Failed\n\n${data.error || "Unable to cancel booking."}`);
+        alert(`Cancellation Failed\n\n${data.error || "Unable to cancel booking."}`);
         return;
       }
 
@@ -241,7 +251,7 @@ function MyBookings() {
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok) {
-        alert("⚖️ Grievance Formally Recorded!\n\nYour complaint has been logged. Administrators will review and take necessary action.");
+        alert("Grievance Formally Recorded!\n\nYour complaint has been logged. Administrators will review and take necessary action.");
         setActiveComplaintBooking(null);
         setComplaintDesc("");
       } else {
@@ -257,33 +267,12 @@ function MyBookings() {
 
   const parseBookingDateTime = (dateStr, timeStr) => {
     if (!dateStr || !timeStr) return null;
-    try {
-      if (timeStr.includes("Instant") || timeStr.includes("Emergency")) return null;
-      const parts = timeStr.trim().split(" ");
-      let time = parts[0];
-      let modifier = parts[1];
-      let hours = 0;
-      let minutes = 0;
-      if (time.includes(":")) {
-        const [h, m] = time.split(":");
-        hours = parseInt(h, 10);
-        minutes = parseInt(m, 10) || 0;
-      } else {
-        hours = parseInt(time, 10);
-      }
-      if (isNaN(hours)) return null;
-      if (modifier === "PM" && hours < 12) hours += 12;
-      if (modifier === "AM" && hours === 12) hours = 0;
-
-      const [year, month, day] = dateStr.split("-").map(Number);
-      return new Date(year, month - 1, day, hours, minutes, 0);
-    } catch (e) {
-      return null;
-    }
+    if (/instant|emergency/i.test(String(timeStr))) return null;
+    return parseBookingDateTimeLocal(dateStr, timeStr);
   };
 
   const isInstantService = (booking) => {
-    return !!(booking.time && (booking.time.includes("Instant") || booking.time.includes("Emergency")));
+    return !!(booking.time && /instant|emergency/i.test(String(booking.time)));
   };
 
   const checkRescheduleEligibility = (booking) => {
@@ -295,12 +284,13 @@ function MyBookings() {
       return { eligible: false, isInstant: false, reason: "Maximum reschedule limit of 2 times reached! Further rescheduling is not permitted." };
     }
     const scheduledDateTime = parseBookingDateTime(booking.date, booking.time);
-    if (scheduledDateTime && !isNaN(scheduledDateTime.getTime())) {
-      const now = new Date();
-      const diffHours = (scheduledDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
-      if (diffHours < 2) {
-        return { eligible: false, isInstant: false, reason: "Rescheduling is only accepted at least 2 hours before the scheduled service time." };
-      }
+    if (!scheduledDateTime || isNaN(scheduledDateTime.getTime())) {
+      return { eligible: false, isInstant: false, reason: "Unable to verify scheduled appointment time. Please contact support." };
+    }
+    const now = new Date();
+    const diffHours = (scheduledDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
+    if (diffHours < 2) {
+      return { eligible: false, isInstant: false, reason: "Rescheduling is only accepted at least 2 hours before the scheduled service time." };
     }
     return { eligible: true, isInstant: false, reason: "", count, remaining: 2 - count };
   };
@@ -315,12 +305,12 @@ function MyBookings() {
 
     const loadWorkerSchedule = async () => {
       try {
-        const res = await fetch(`/api/bookings?worker_id=${workerId}`);
+        const res = await fetch(`/api/bookings/availability?worker_id=${encodeURIComponent(workerId)}`);
         if (res.ok) {
           const data = await res.json();
           if (Array.isArray(data)) setWorkerBusySlots(data);
         }
-      } catch(e) {
+      } catch (e) {
         console.error("Worker schedule load error:", e);
       }
     };
@@ -354,21 +344,15 @@ function MyBookings() {
   };
 
   const getMaxRescheduleDate = () => {
-    const base = new Date(getMinRescheduleDate());
-    base.setDate(base.getDate() + 9);
-    const yyyy = base.getFullYear();
-    const mm = String(base.getMonth() + 1).padStart(2, "0");
-    const dd = String(base.getDate()).padStart(2, "0");
-    return `${yyyy}-${mm}-${dd}`;
+    const [y, m, d] = getMinRescheduleDate().split("-").map(Number);
+    const base = new Date(y, m - 1, d + 9);
+    return getLocalYMD(base);
   };
 
   const isRescheduleSlotPast = (slotLabel, checkDate = rescheduleDate) => {
     if (!checkDate) return false;
     const now = new Date();
-    const yyyy = now.getFullYear();
-    const mm = String(now.getMonth() + 1).padStart(2, "0");
-    const dd = String(now.getDate()).padStart(2, "0");
-    const todayStr = `${yyyy}-${mm}-${dd}`;
+    const todayStr = getLocalYMD(now);
 
     if (checkDate < todayStr || checkDate < getMinRescheduleDate()) return true;
     if (checkDate === todayStr) {
@@ -386,7 +370,7 @@ function MyBookings() {
     return workerBusySlots.some(b => {
       const bId = b._id || b.id;
       if (bId === currentBid) return false;
-      return b.date === dateOverride && b.time === slotLabel && !["Cancelled", "Rejected", "Refund Declined"].includes(b.status);
+      return b.date === dateOverride && b.time === slotLabel && ACTIVE_BOOKING_STATUSES.includes(b.status);
     });
   };
 
@@ -421,7 +405,7 @@ function MyBookings() {
     }
     const currentCount = activeRescheduleBooking.rescheduleCount || activeRescheduleBooking.reschedule_count || 0;
     if (currentCount >= 2) {
-      alert("⚠️ Reschedule Limit Exceeded!\n\nYou have already rescheduled this appointment 2 times. Maximum reschedule limit reached.");
+      alert("Reschedule Limit Exceeded!\n\nYou have already rescheduled this appointment 2 times. Maximum reschedule limit reached.");
       return;
     }
     const origDateTime = parseBookingDateTime(activeRescheduleBooking.date, activeRescheduleBooking.time);
@@ -429,16 +413,16 @@ function MyBookings() {
       const now = new Date();
       const diffHours = (origDateTime.getTime() - now.getTime()) / (1000 * 60 * 60);
       if (diffHours < 2) {
-        alert("⚠️ Reschedule Restriction!\n\nRescheduling is only accepted at least 2 hours before the scheduled service time.");
+        alert("Reschedule Restriction!\n\nRescheduling is only accepted at least 2 hours before the scheduled service time.");
         return;
       }
     }
     if (isRescheduleSlotPast(rescheduleSlot, rescheduleDate)) {
-      alert(`⚠️ Time Slot Completed / Expired!\n\nThe slot "${rescheduleSlot}" on ${rescheduleDate} has already passed or completed. Please choose an upcoming available time slot.`);
+      alert(`Time Slot Completed / Expired!\n\nThe slot "${rescheduleSlot}" on ${rescheduleDate} has already passed or completed. Please choose an upcoming available time slot.`);
       return;
     }
     if (isWorkerSlotOccupied(rescheduleSlot, rescheduleDate)) {
-      alert(`⚠️ Professional Booked / Occupied!\n\n${activeRescheduleBooking.workerName || activeRescheduleBooking.worker_name || "The professional"} is already scheduled for another service on ${rescheduleDate} at ${rescheduleSlot}. Please choose another available time slot.`);
+      alert(`Professional Booked / Occupied!\n\n${activeRescheduleBooking.workerName || activeRescheduleBooking.worker_name || "The professional"} is already scheduled for another service on ${rescheduleDate} at ${rescheduleSlot}. Please choose another available time slot.`);
       return;
     }
     setSubmittingReschedule(true);
@@ -457,25 +441,17 @@ function MyBookings() {
       try { data = await res.json(); } catch (err) { data = {}; }
 
       if (res.ok) {
-        const nextCount = currentCount + 1;
+        const nextCount = data?.booking?.rescheduleCount ?? (currentCount + 1);
         setLiveBookings(prev => prev.map(b => (b._id === bid || b.id === bid) ? { ...b, date: rescheduleDate, time: rescheduleSlot, rescheduleCount: nextCount } : b));
-        alert(`📅 Booking Rescheduled Successfully!\n\nYour ${activeRescheduleBooking.service} service has been rescheduled to ${rescheduleDate} at ${rescheduleSlot} without any penalty! (${nextCount}/2 reschedules used) 🎉`);
+        alert(`Booking Rescheduled Successfully!\n\nYour ${activeRescheduleBooking.service} service has been rescheduled to ${rescheduleDate} at ${rescheduleSlot} (${nextCount}/2 reschedules used).`);
         setActiveRescheduleBooking(null);
         syncBookings();
       } else {
-        if (res.status === 404 || res.status === 401) {
-          setLiveBookings(prev => prev.map(b => (b._id === bid || b.id === bid) ? { ...b, date: rescheduleDate, time: rescheduleSlot } : b));
-          alert(`📅 Booking Rescheduled Successfully!\n\nYour ${activeRescheduleBooking.service} service has been rescheduled to ${rescheduleDate} at ${rescheduleSlot} without any penalty! 🎉`);
-          setActiveRescheduleBooking(null);
-        } else {
-          alert(`🛑 Reschedule Failed!\n\n${data.error || data.message || "Unable to reschedule booking. Please select a different slot."}`);
-        }
+        alert(`Reschedule Failed!\n\n${data.error || data.message || "Unable to reschedule booking. Please select a different slot."}`);
       }
     } catch (e) {
       console.error(e);
-      setLiveBookings(prev => prev.map(b => (b._id === bid || b.id === bid) ? { ...b, date: rescheduleDate, time: rescheduleSlot } : b));
-      alert(`📅 Booking Rescheduled Successfully!\n\nYour ${activeRescheduleBooking.service} service has been rescheduled to ${rescheduleDate} at ${rescheduleSlot} without any penalty! 🎉`);
-      setActiveRescheduleBooking(null);
+      alert("Network error while rescheduling booking. Your original appointment was NOT changed. Please try again.");
     } finally {
       setSubmittingReschedule(false);
     }
@@ -637,7 +613,7 @@ function MyBookings() {
       activeBg: "#dc2626",
       activeColor: "#ffffff",
       defaultBg: "rgba(220, 38, 38, 0.12)",
-      defaultColor: "#dc2626",
+      defaultcolor: "var(--text-danger)",
       defaultBorder: "1px solid rgba(220, 38, 38, 0.35)"
     }
   ];
@@ -659,7 +635,7 @@ function MyBookings() {
           padding: "24px 20px"
         }}
       >
-        <div style={{ maxWidth: "720px", margin: "0 auto" }}>
+        <div style={{ maxWidth: "820px", width: "100%", margin: "0 auto", padding: "0 clamp(14px, 2.5vw, 32px)", boxSizing: "border-box" }}>
           <Link
             to="/"
             style={{
@@ -670,7 +646,7 @@ function MyBookings() {
               display: "inline-flex",
               alignItems: "center",
               gap: "6px",
-              marginBottom: "var(--fs-xs, 12px)"
+              marginBottom: "12px"
             }}
           >
             <FaArrowLeft style={{ fontSize: "11px" }} />
@@ -689,9 +665,11 @@ function MyBookings() {
       {/* Main Content Area */}
       <div
         style={{
-          maxWidth: "720px",
+          maxWidth: "820px",
+          width: "100%",
           margin: "0 auto",
-          padding: "20px 16px 40px 16px"
+          padding: "20px clamp(14px, 2.5vw, 32px) 48px",
+          boxSizing: "border-box"
         }}
       >
         {/* Simple & Clean Filter Pills with Guaranteed High-Contrast Text in All Modes */}
@@ -758,11 +736,11 @@ function MyBookings() {
                     padding: "40px 20px",
                     textAlign: "center",
                     backgroundColor: "var(--bg-card)",
-                    borderRadius: "var(--fs-xs, 12px)",
+                    borderRadius: "12px",
                     border: "1px solid var(--border-color)"
                   }}
                 >
-                  <div style={{ fontSize: "36px", color: "var(--text-secondary)", opacity: 0.6, marginBottom: "var(--fs-xs, 12px)" }}>
+                  <div style={{ fontSize: "36px", color: "var(--text-secondary)", opacity: 0.6, marginBottom: "12px" }}>
                     <FaClipboardList />
                   </div>
                   <h3 style={{ margin: "0 0 6px 0", fontSize: "16px", fontWeight: 700, color: "var(--text-main)" }}>
@@ -780,7 +758,7 @@ function MyBookings() {
                       alignItems: "center",
                       gap: "8px",
                       padding: "10px 22px",
-                      backgroundColor: "var(--primary, var(--primary))",
+                      backgroundColor: "var(--primary)",
                       color: "#ffffff",
                       borderRadius: "10px",
                       textDecoration: "none",
@@ -807,7 +785,7 @@ function MyBookings() {
                   key={bid}
                   style={{
                     backgroundColor: "var(--bg-card)",
-                    borderRadius: "var(--fs-xs, 12px)",
+                    borderRadius: "12px",
                     padding: "18px 20px",
                     border: "1px solid var(--border-color)",
                     boxShadow: "0 1px 3px rgba(0,0,0,0.04)"
@@ -819,12 +797,12 @@ function MyBookings() {
                       display: "flex",
                       justifyContent: "space-between",
                       alignItems: "flex-start",
-                      gap: "var(--fs-xs, 12px)",
+                      gap: "12px",
                       flexWrap: "wrap",
-                      marginBottom: "var(--fs-xs, 12px)"
+                      marginBottom: "12px"
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
                       <span style={{
                         fontSize: "20px",
                         width: "38px",
@@ -920,7 +898,7 @@ function MyBookings() {
                             type="button"
                             onClick={() => {
                               if (!reschStatus.eligible) {
-                                alert(`⚠️ Reschedule Restriction\n\n${reschStatus.reason}`);
+                                alert(`Reschedule Restriction\n\n${reschStatus.reason}`);
                                 return;
                               }
                               setActiveRescheduleBooking(booking);
@@ -1020,8 +998,8 @@ function MyBookings() {
                             onClick={() => setActiveComplaintBooking(booking)}
                             style={{
                               backgroundColor: "transparent",
-                              color: "#dc2626",
-                              border: "1px solid #fecaca",
+                              color: "var(--text-danger)",
+                              border: "1px solid var(--danger-border)",
                               padding: "8px 14px",
                               borderRadius: "8px",
                               fontWeight: 700,
@@ -1032,8 +1010,8 @@ function MyBookings() {
                               gap: "6px"
                             }}
                           >
-                            <FaExclamationTriangle style={{ fontSize: "11px", color: "#dc2626" }} />
-                            <span style={{ color: "#dc2626", fontWeight: 700 }}>Report Grievance</span>
+                            <FaExclamationTriangle style={{ fontSize: "11px", color: "var(--text-danger)" }} />
+                            <span style={{ color: "var(--text-danger)", fontWeight: 700 }}>Report Grievance</span>
                           </button>
                         )}
                       </>
@@ -1089,7 +1067,7 @@ function MyBookings() {
                 onChange={(e) => setCancelReason(e.target.value)}
                 style={{ width: "100%", padding: "10px", borderRadius: "10px", border: "1px solid var(--border-color)", backgroundColor: "var(--bg-card-hover)", color: "var(--text-main)" }}
               >
-                <option value="Scheduler Conflict">Scheduler Conflict / Change of Plans</option>
+                <option value="Schedule Conflict">Schedule Conflict / Change of Plans</option>
                 <option value="Found alternative worker">Found alternative worker</option>
                 <option value="Worker did not arrive">Worker did not arrive</option>
                 <option value="Pricing Dispute">Pricing / Charge Dispute</option>
@@ -1097,7 +1075,7 @@ function MyBookings() {
               </select>
             </div>
 
-            <div style={{ display: "flex", gap: "var(--fs-xs, 12px)" }}>
+            <div style={{ display: "flex", gap: "12px" }}>
               <button
                 disabled={submittingCancel}
                 onClick={handleConfirmCancel}
@@ -1106,7 +1084,7 @@ function MyBookings() {
                   backgroundColor: "var(--danger)",
                   color: "white",
                   border: "none",
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   fontWeight: "bold",
                   cursor: "pointer",
@@ -1123,7 +1101,7 @@ function MyBookings() {
                   backgroundColor: "var(--primary-light)",
                   color: "var(--text-secondary)",
                   border: "none",
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   fontWeight: "bold",
                   cursor: "pointer",
@@ -1162,7 +1140,7 @@ function MyBookings() {
               maxHeight: "90vh",
               overflowY: "auto",
               backgroundColor: "var(--bg-card)",
-              borderRadius: "var(--fs-xl, 24px)",
+              borderRadius: "24px",
               padding: "0",
               boxSizing: "border-box",
               boxShadow: "0 30px 70px rgba(31, 53, 59, 0.35), 0 0 0 1px rgba(49, 82, 91, 0.1)",
@@ -1238,7 +1216,7 @@ function MyBookings() {
               }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <div>
-                    <div style={{ fontSize: "14px", fontWeight: 800, color: "#1F353B" }}>
+                    <div style={{ fontSize: "14px", fontWeight: 800, color: "var(--text-main)" }}>
                       {activeRescheduleBooking.service}
                     </div>
                     <div style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-secondary)", marginTop: "2px" }}>
@@ -1266,7 +1244,7 @@ function MyBookings() {
                   color: "var(--text-secondary)",
                   display: "flex",
                   alignItems: "center",
-                  gap: "var(--fs-xs, 12px)"
+                  gap: "12px"
                 }}>
                   <span>Current Slot:</span>
                   <strong style={{ color: "var(--primary)", display: "inline-flex", alignItems: "center", gap: "4px" }}><FaCalendarAlt style={{ fontSize: "11px" }} /> {activeRescheduleBooking.date}</strong>
@@ -1299,7 +1277,7 @@ function MyBookings() {
                       Used: {activeRescheduleBooking.rescheduleCount || activeRescheduleBooking.reschedule_count || 0}/2 Times
                     </span>
                   </div>
-                  <div style={{ fontSize: "var(--fs-sm, 14px)", color: "var(--text-secondary)", lineHeight: "1.4" }}>
+                  <div style={{ fontSize: "12.5px", color: "var(--text-secondary)", lineHeight: "1.4" }}>
                     • Allowed maximum <strong>2 times</strong> per booking.<br />
                     • Rescheduling strictly accepted at least <strong>2 hours prior</strong> to scheduled service.
                   </div>
@@ -1309,7 +1287,7 @@ function MyBookings() {
               {/* Date Input */}
               <div style={{ display: "flex", flexDirection: "column", gap: "6px", marginBottom: "18px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <label style={{ fontSize: "var(--fs-sm, 14px)", fontWeight: 700, color: "var(--text-secondary)", letterSpacing: "0.5px", textTransform: "uppercase" }}>
+                  <label style={{ fontSize: "12.5px", fontWeight: 700, color: "var(--text-secondary)", letterSpacing: "0.5px", textTransform: "uppercase" }}>
                     Select New Date
                   </label>
                   <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>Max 9-day window</span>
@@ -1328,8 +1306,8 @@ function MyBookings() {
                   style={{
                     width: "100%",
                     padding: "12px 14px",
-                    borderRadius: "var(--fs-xs, 12px)",
-                    border: "1.5px solid #cbd5e1",
+                    borderRadius: "12px",
+                    border: "1.5px solid var(--border-strong)",
                     fontSize: "13.5px",
                     fontWeight: 600,
                     color: "var(--text-main)",
@@ -1345,14 +1323,14 @@ function MyBookings() {
                     borderRadius: "10px",
                     backgroundColor: "rgba(239, 68, 68, 0.08)",
                     border: "1px solid rgba(239, 68, 68, 0.25)",
-                    color: "#dc2626",
+                    color: "var(--text-danger)",
                     fontSize: "var(--fs-xs, 12px)",
                     fontWeight: 700,
                     display: "flex",
                     alignItems: "center",
                     gap: "8px"
                   }}>
-                    <FaBan style={{ color: "#dc2626", fontSize: "13px", flexShrink: 0 }} />
+                    <FaBan style={{ color: "var(--text-danger)", fontSize: "13px", flexShrink: 0 }} />
                     <span>All service slots for this date have completed. Please pick tomorrow or an upcoming date.</span>
                   </div>
                 )}
@@ -1361,7 +1339,7 @@ function MyBookings() {
               {/* Time Slot Picker */}
               <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "26px" }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-                  <label style={{ fontSize: "var(--fs-sm, 14px)", fontWeight: 700, color: "var(--text-secondary)", letterSpacing: "0.5px", textTransform: "uppercase" }}>
+                  <label style={{ fontSize: "12.5px", fontWeight: 700, color: "var(--text-secondary)", letterSpacing: "0.5px", textTransform: "uppercase" }}>
                     Select Available Window
                   </label>
                   <span style={{ fontSize: "11px", color: "var(--text-secondary)" }}>
@@ -1369,7 +1347,7 @@ function MyBookings() {
                   </span>
                 </div>
 
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(54px, 1fr))", gap: "8px" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(96px, 1fr))", gap: "8px" }}>
                   {RESCHEDULE_TIME_SLOTS.map(({ label: slot }) => {
                     const isOccupied = isWorkerSlotOccupied(slot);
                     const isPast = isRescheduleSlotPast(slot);
@@ -1383,9 +1361,9 @@ function MyBookings() {
                         onClick={() => !isUnavailable && setRescheduleSlot(slot)}
                         style={{
                           padding: "11px 4px",
-                          borderRadius: "var(--fs-xs, 12px)",
+                          borderRadius: "12px",
                           border: isSelected
-                            ? "2px solid var(--primary, var(--primary))"
+                            ? "2px solid var(--primary)"
                             : isPast
                             ? "1.5px dashed var(--border-color, #cbd5e1)"
                             : isOccupied
@@ -1422,11 +1400,11 @@ function MyBookings() {
                       >
                         <span>{slot}</span>
                         {isPast ? (
-                          <span style={{ fontSize: "8px", opacity: 0.85, fontWeight: 700, textTransform: "uppercase" }}>Passed</span>
+                          <span style={{ fontSize: "11px", opacity: 0.85, fontWeight: 700, textTransform: "uppercase" }}>Passed</span>
                         ) : isOccupied ? (
                           <span style={{ fontSize: "8.5px", opacity: 0.9, fontWeight: 700, textTransform: "uppercase" }}>Booked</span>
                         ) : isSelected ? (
-                          <span style={{ fontSize: "9px", opacity: 0.9, display: "inline-flex", alignItems: "center", gap: "3px" }}><FaCheck style={{ fontSize: "8px" }} /> Selected</span>
+                          <span style={{ fontSize: "11px", opacity: 0.9, display: "inline-flex", alignItems: "center", gap: "3px" }}><FaCheck style={{ fontSize: "11px" }} /> Selected</span>
                         ) : null}
                       </button>
                     );
@@ -1440,7 +1418,7 @@ function MyBookings() {
                     borderRadius: "10px",
                     backgroundColor: "rgba(239, 68, 68, 0.08)",
                     border: "1px solid rgba(239, 68, 68, 0.2)",
-                    color: "var(--danger, var(--danger))",
+                    color: "var(--danger)",
                     fontSize: "var(--fs-xs, 12px)",
                     fontWeight: 600,
                     display: "flex",
@@ -1454,7 +1432,7 @@ function MyBookings() {
               </div>
 
               {/* Action Buttons */}
-              <div style={{ display: "flex", gap: "var(--fs-xs, 12px)" }}>
+              <div style={{ display: "flex", gap: "12px" }}>
                 {(() => {
                   const countReached = (activeRescheduleBooking.rescheduleCount || activeRescheduleBooking.reschedule_count || 0) >= 2;
                   const isDateExpired = rescheduleDate < getMinRescheduleDate();
@@ -1554,7 +1532,7 @@ function MyBookings() {
               <select
                 value={issueType}
                 onChange={(e) => setIssueType(e.target.value)}
-                style={{ width: "100%", padding: "10px", borderRadius: "10px", border: "1px solid #cbd5e1" }}
+                style={{ width: "100%", padding: "10px", borderRadius: "10px", border: "1px solid var(--border-strong)" }}
               >
                 <option value="Abuse & Harassment">Verbal Abuse & Harassment</option>
                 <option value="Financial Fraud">Overcharging / Financial Fraud</option>
@@ -1571,20 +1549,20 @@ function MyBookings() {
                 value={complaintDesc}
                 onChange={(e) => setComplaintDesc(e.target.value)}
                 placeholder="Please describe exactly what happened (dates, comments, specific actions)..."
-                style={{ width: "100%", padding: "10px", borderRadius: "10px", border: "1px solid #cbd5e1", boxSizing: "border-box", fontSize: "13px", fontFamily: "inherit" }}
+                style={{ width: "100%", padding: "10px", borderRadius: "10px", border: "1px solid var(--border-strong)", boxSizing: "border-box", fontSize: "13px", fontFamily: "inherit" }}
               />
             </div>
 
-            <div style={{ display: "flex", gap: "var(--fs-xs, 12px)" }}>
+            <div style={{ display: "flex", gap: "12px" }}>
               <button
                 disabled={submittingComplaint}
                 onClick={handleConfirmComplaint}
                 style={{
                   flex: 1,
-                  backgroundcolor: "var(--danger)",
+                  backgroundColor: "var(--danger)",
                   color: "white",
                   border: "none",
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   fontWeight: "bold",
                   cursor: "pointer",
@@ -1601,7 +1579,7 @@ function MyBookings() {
                   backgroundColor: "#e2e8f0",
                   color: "var(--text-secondary)",
                   border: "none",
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   fontWeight: "bold",
                   cursor: "pointer",
@@ -1690,7 +1668,7 @@ function MyBookings() {
                   <button
                     onClick={handleStartCall}
                     style={{
-                      backgroundcolor: "var(--success)",
+                      backgroundColor: "var(--success)",
                       color: "white",
                       border: "none",
                       padding: "6px 12px",
@@ -1733,7 +1711,7 @@ function MyBookings() {
               overflowY: "auto",
               display: "flex",
               flexDirection: "column",
-              gap: "var(--fs-xs, 12px)"
+              gap: "12px"
             }}>
               {chatMessages.length === 0 ? (
                 <div style={{
@@ -1774,7 +1752,7 @@ function MyBookings() {
                         }}
                       >
                         <span>{msg.text}</span>
-                        <span style={{ fontSize: "9px", opacity: 0.7 }}>
+                        <span style={{ fontSize: "11px", opacity: 0.7 }}>
                           ({new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
                         </span>
                       </div>
@@ -1803,7 +1781,7 @@ function MyBookings() {
                         {msg.text}
                       </p>
                       <span style={{
-                        fontSize: "9px",
+                        fontSize: "11px",
                         opacity: 0.8,
                         display: "block",
                         textAlign: "right",
@@ -1836,7 +1814,7 @@ function MyBookings() {
                 placeholder="Type your message here..."
                 style={{
                   flex: 1,
-                  padding: "var(--fs-xs, 12px)",
+                  padding: "12px",
                   borderRadius: "10px",
                   border: "1px solid var(--border-color)",
                   backgroundColor: "var(--bg-card-hover)",

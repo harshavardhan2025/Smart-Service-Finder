@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { FaInfoCircle, FaTimesCircle, FaCheckCircle, FaExclamationTriangle, FaTimes } from "react-icons/fa";
+import { stripEmoji } from "./OfficialIcon";
 
 function CustomAlert() {
   const [alerts, setAlerts] = useState([]);
@@ -77,32 +79,30 @@ function CustomAlert() {
       {alerts.map((alertItem) => {
         let bgColor = "#1e293b"; // Default dark (Slate)
         let borderColor = "#3b82f6"; // Blue
-        let icon = "ℹ️";
+        let IconComp = FaInfoCircle;
 
         if (alertItem.type === "error") {
           borderColor = "var(--danger)"; // Bright Red
-          icon = "🛑";
+          IconComp = FaTimesCircle;
           bgColor = "#2c1515"; // Very dark red tint
         } else if (alertItem.type === "success") {
           borderColor = "var(--success)"; // Bright Green
-          icon = "✅";
+          IconComp = FaCheckCircle;
           bgColor = "#14251d"; // Very dark green tint
         } else if (alertItem.type === "warning") {
           borderColor = "#f59e0b"; // Bright Orange
-          icon = "⚠️";
+          IconComp = FaExclamationTriangle;
           bgColor = "#292011"; // Very dark orange tint
         }
 
-        // Avoid duplicating emojis if the message already starts with one
-        const displayMessage = alertItem.message;
-        const hasEmojiStart = ["✅", "🛑", "❌", "⚠️", "🎉", "🚨", "🔑", "🟢", "🔥", "🔔", "🎙️"].some(e => displayMessage.includes(e));
+        const displayMessage = stripEmoji(alertItem.message);
 
         return (
           <div key={alertItem.id} style={{
             backgroundColor: bgColor,
             color: "white",
             padding: "16px 20px",
-            borderRadius: "var(--fs-xs, 12px)",
+            borderRadius: "12px",
             boxShadow: "0 10px 25px -5px rgba(0, 0, 0, 0.5), 0 8px 10px -6px rgba(0, 0, 0, 0.2)",
             display: "flex",
             justifyContent: "space-between",
@@ -112,8 +112,8 @@ function CustomAlert() {
             borderLeft: `4px solid ${borderColor}`,
             animation: "customAlertSlideDown 0.3s ease-out"
           }}>
-            <div style={{ display: "flex", gap: "var(--fs-xs, 12px)", alignItems: "flex-start", flex: 1 }}>
-              {!hasEmojiStart && <span style={{ fontSize: "18px", marginTop: "-2px" }}>{icon}</span>}
+            <div style={{ display: "flex", gap: "12px", alignItems: "flex-start", flex: 1 }}>
+              <IconComp aria-hidden="true" size={18} style={{ color: borderColor, flexShrink: 0, marginTop: "2px" }} />
               <span style={{ 
                 fontSize: "14.5px", 
                 fontWeight: "500", 
@@ -138,13 +138,13 @@ function CustomAlert() {
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                height: "var(--fs-xl, 24px)",
+                height: "24px",
                 transition: "color 0.2s"
               }}
               onMouseOver={(e) => e.target.style.color = "white"}
               onMouseOut={(e) => e.target.style.color = "#94a3b8"}
             >
-              ✕
+              <FaTimes aria-hidden="true" size={14} />
             </button>
           </div>
         );

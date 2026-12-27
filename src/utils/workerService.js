@@ -28,6 +28,7 @@ const LOCAL_GEO_DB = {
 };
 
 function haversineKm(lat1, lon1, lat2, lon2) {
+  if (![lat1, lon1, lat2, lon2].every((v) => typeof v === "number" && Number.isFinite(v))) return Infinity;
   const R = 6371;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
   const dLon = ((lon2 - lon1) * Math.PI) / 180;
@@ -36,36 +37,45 @@ function haversineKm(lat1, lon1, lat2, lon2) {
     Math.cos((lat1 * Math.PI) / 180) *
       Math.cos((lat2 * Math.PI) / 180) *
       Math.sin(dLon / 2) ** 2;
-  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const clamped = Math.min(1, Math.max(0, a));
+  return R * 2 * Math.atan2(Math.sqrt(clamped), Math.sqrt(1 - clamped));
 }
 
 function geocodeCityLocal(cityName) {
-  if (!cityName) return null;
+  if (typeof cityName !== "string" || !cityName.trim()) return null;
   const key = cityName.toLowerCase().trim();
-  if (LOCAL_GEO_DB[key]) return LOCAL_GEO_DB[key];
-  const match = Object.keys(LOCAL_GEO_DB).find(k => key.includes(k) || k.includes(key));
+  if (Object.hasOwn(LOCAL_GEO_DB, key)) return LOCAL_GEO_DB[key];
+  const match = Object.keys(LOCAL_GEO_DB).find((k) => key.includes(k) || (key.length >= 3 && k.includes(key)));
   return match ? LOCAL_GEO_DB[match] : null;
 }
 
 let cachedAllWorkers = null;
 let lastFetchTime = 0;
+let lastFailTime = 0;
 let fetchPromise = null;
 const CACHE_TTL = 10000;
+const FAIL_BACKOFF_MS = 5000;
 
 export const fetchAllWorkersCached = async () => {
   const now = Date.now();
   if (cachedAllWorkers && now - lastFetchTime < CACHE_TTL) return cachedAllWorkers;
-  if (fetchPromise) return cachedAllWorkers || fetchPromise;
+  if (now - lastFailTime < FAIL_BACKOFF_MS) return cachedAllWorkers || [];
+  if (fetchPromise) return fetchPromise;
 
   fetchPromise = (async () => {
     try {
       const resp = await fetch("/api/workers");
       if (resp.ok) {
         const data = await resp.json();
-        cachedAllWorkers = data.filter(w => w.status === "Active");
-        lastFetchTime = Date.now();
+        if (Array.isArray(data)) {
+          cachedAllWorkers = data.filter((w) => w && w.status === "Active");
+          lastFetchTime = Date.now();
+        }
+      } else {
+        lastFailTime = Date.now();
       }
     } catch (e) {
+      lastFailTime = Date.now();
       console.error("Failed to fetch all workers", e);
     } finally {
       fetchPromise = null;
@@ -73,16 +83,17 @@ export const fetchAllWorkersCached = async () => {
     return cachedAllWorkers || [];
   })();
 
-  return cachedAllWorkers || fetchPromise;
+  return fetchPromise;
 };
 
 const filterCache = new Map();
 const pendingRequests = new Map();
 
 export const filterWorkersClientSide = async (userCoords, locationKey) => {
-  const cacheKey = userCoords?.lat && userCoords?.lng
-    ? `nearby:${userCoords.lat}:${userCoords.lng}`
-    : `city:${locationKey || ''}`;
+  const hasCoords = typeof userCoords?.lat === "number" && typeof userCoords?.lng === "number";
+  const cacheKey = hasCoords
+    ? `nearby:${userCoords.lat.toFixed(3)}:${userCoords.lng.toFixed(3)}`
+    : `city:${locationKey || ""}`;
 
   if (pendingRequests.has(cacheKey)) return pendingRequests.get(cacheKey);
 
@@ -91,44 +102,47 @@ export const filterWorkersClientSide = async (userCoords, locationKey) => {
 
   const promise = (async () => {
     try {
-      if (userCoords?.lat && userCoords?.lng) {
-        const resp = await fetch(`/api/workers/nearby?lat=${userCoords.lat}&lng=${userCoords.lng}&radius=40&city=${encodeURIComponent(locationKey || '')}`);
+      if (hasCoords) {
+        const resp = await fetch(`/api/workers/nearby?lat=${userCoords.lat}&lng=${userCoords.lng}&radius=40&city=${encodeURIComponent(locationKey || "")}`);
         if (resp.ok) {
           const data = await resp.json();
-          filterCache.set(cacheKey, { data, timestamp: Date.now() });
-          return data;
+          if (Array.isArray(data)) {
+            filterCache.set(cacheKey, { data, timestamp: Date.now() });
+            return data;
+          }
         }
       } else if (locationKey) {
         const resp = await fetch(`/api/workers?city=${encodeURIComponent(locationKey)}`);
         if (resp.ok) {
           const data = await resp.json();
-          filterCache.set(cacheKey, { data, timestamp: Date.now() });
-          return data;
+          if (Array.isArray(data)) {
+            filterCache.set(cacheKey, { data, timestamp: Date.now() });
+            return data;
+          }
         }
       }
     } catch (e) {
       console.error("Failed to query nearby workers:", e);
     }
 
-    // Client-side fallback when backend is unreachable
     const allWorkers = await fetchAllWorkersCached();
     let result = allWorkers;
 
-    if (userCoords) {
+    if (hasCoords) {
       result = allWorkers
-        .map(w => {
+        .map((w) => {
           const coords = geocodeCityLocal(w.location) || geocodeCityLocal(w.city);
           if (!coords) return null;
           return { ...w, distanceKm: Math.round(haversineKm(userCoords.lat, userCoords.lng, coords.lat, coords.lon) * 10) / 10 };
         })
-        .filter(w => w && w.distanceKm <= 40)
+        .filter((w) => w && Number.isFinite(w.distanceKm) && w.distanceKm <= 40)
         .sort((a, b) => a.distanceKm - b.distanceKm);
     } else if (locationKey) {
       const key = locationKey.toLowerCase().trim();
-      result = allWorkers.filter(w => {
-        const wCity = (w.city || "").toLowerCase().trim();
-        const wLoc  = (w.location || "").toLowerCase().trim();
-        return wCity.includes(key) || key.includes(wCity) || wLoc.includes(key) || key.includes(wLoc);
+      result = allWorkers.filter((w) => {
+        const wCity = String(w.city || "").toLowerCase().trim();
+        const wLoc = String(w.location || "").toLowerCase().trim();
+        return (wCity && (wCity.includes(key) || key.includes(wCity))) || (wLoc && (wLoc.includes(key) || key.includes(wLoc)));
       });
     }
 

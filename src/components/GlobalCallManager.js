@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { FaUser, FaBell, FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaPhoneAlt, FaPhoneSlash } from "react-icons/fa";
 
 function GlobalCallManager() {
   const [activeCall, setActiveCall] = useState(null); // 'ringing' | 'connected' | null
@@ -604,7 +605,7 @@ function GlobalCallManager() {
             animation: activeCall === "ringing" ? "pulsRing 1.4s ease-out infinite" : "none",
             border: "1px solid rgba(255,255,255,0.15)"
           }}>
-            👤
+            <FaUser size={30} style={{ color: "rgba(255,255,255,0.85)" }} />
           </div>
 
           <h3 style={{ margin: "0 0 6px 0", fontSize: 16, fontWeight: 700, textAlign: "center" }}>
@@ -615,8 +616,8 @@ function GlobalCallManager() {
             color: activeCall === "ringing" ? "#34d399" : "#818cf8"
           }}>
             {activeCall === "ringing"
-              ? "🔔 Ringing via Workzy..."
-              : `🎙️ In Call: ${formatDuration(callDuration)}`}
+              ? <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><FaBell size={11} /> Ringing via Workzy...</span>
+              : <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}><FaMicrophone size={11} /> In Call: {formatDuration(callDuration)}</span>}
           </p>
 
           {activeCall === "connected" && (
@@ -633,7 +634,7 @@ function GlobalCallManager() {
                   alignItems: "center", justifyContent: "center", cursor: "pointer"
                 }}
               >
-                <span aria-hidden="true">{isMuted ? "🔇" : "🎙️"}</span>
+                <span aria-hidden="true">{isMuted ? <FaMicrophoneSlash size={15} /> : <FaMicrophone size={15} />}</span>
               </button>
               <button
                 onClick={toggleSpeaker}
@@ -646,7 +647,7 @@ function GlobalCallManager() {
                   borderRadius: "50%", fontSize: 16, display: "flex",
                   alignItems: "center", justifyContent: "center", cursor: "pointer"
                 }}
-              ><span aria-hidden="true">🔊</span></button>
+              ><span aria-hidden="true"><FaVolumeUp size={15} /></span></button>
               <button
                 onClick={toggleReceiver}
                 aria-label="Switch to earpiece"
@@ -658,7 +659,7 @@ function GlobalCallManager() {
                   borderRadius: "50%", fontSize: 16, display: "flex",
                   alignItems: "center", justifyContent: "center", cursor: "pointer"
                 }}
-              ><span aria-hidden="true">📞</span></button>
+              ><span aria-hidden="true"><FaPhoneAlt size={14} /></span></button>
             </div>
           )}
 
@@ -673,7 +674,7 @@ function GlobalCallManager() {
               cursor: "pointer", boxShadow: "0 6px 15px rgba(239,68,68,0.4)"
             }}
           >
-            <span aria-hidden="true">🛑</span>
+            <span aria-hidden="true"><FaPhoneSlash size={18} /></span>
           </button>
         </div>
       )}
@@ -697,13 +698,13 @@ function GlobalCallManager() {
               width: 48, height: 48, borderRadius: "50%",
               backgroundColor: "rgba(255,255,255,0.1)",
               display: "flex", alignItems: "center", justifyContent: "center", fontSize: 24
-            }}>👤</div>
+            }}><FaUser size={20} style={{ color: "rgba(255,255,255,0.9)" }} /></div>
             <div>
               <h4 style={{ color: "white", margin: 0, fontSize: 15, fontWeight: 700 }}>
                 {incomingCall.callerName}
               </h4>
               <p style={{ color: "#34d399", margin: "2px 0 0 0", fontSize: 12, fontWeight: 500 }}>
-                📞 Incoming App Call…
+                <FaPhoneAlt size={10} style={{ marginRight: 5 }} /> Incoming App Call…
               </p>
             </div>
           </div>
@@ -729,7 +730,7 @@ function GlobalCallManager() {
                 display: "flex", alignItems: "center", justifyContent: "center",
                 cursor: "pointer", boxShadow: "0 4px 10px rgba(239,68,68,0.3)"
               }}
-            ><span aria-hidden="true">🛑</span></button>
+            ><span aria-hidden="true"><FaPhoneSlash size={15} /></span></button>
           </div>
         </div>
       )}

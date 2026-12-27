@@ -3,7 +3,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import Navbar from "../components/Navbar";
 import LocationSearch from "../components/LocationSearch";
 import { filterWorkersClientSide } from "../utils/workerService";
-import { FaStar, FaMapMarkerAlt, FaFilter, FaSortAmountDown, FaArrowLeft } from "react-icons/fa";
+import { FaStar, FaMapMarkerAlt, FaFilter, FaSortAmountDown, FaArrowLeft, FaSearch, FaArrowRight } from "react-icons/fa";
+import { ServiceIcon } from "../components/OfficialIcon";
 
 function getShortLocation(fullAddress) {
   if (!fullAddress) return "";
@@ -146,10 +147,10 @@ function SearchResults() {
       <div 
         style={{ 
           flex: 1, 
-          maxWidth: "1100px", 
+          maxWidth: "100%", 
           width: "100%", 
           margin: "0 auto", 
-          padding: isMobile ? "12px 12px 90px 12px" : "24px 20px 50px 20px",
+          padding: isMobile ? "12px 12px 90px 12px" : "24px clamp(16px, 2.5vw, 36px) 50px",
           display: "flex",
           flexDirection: "column",
           gap: isMobile ? "14px" : "18px",
@@ -207,8 +208,8 @@ function SearchResults() {
 
         {/* Search Title & Count */}
         <div style={{ padding: "0 4px" }}>
-          <h2 style={{ fontSize: isMobile ? "18px" : "22px", fontWeight: 800, color: "var(--text-main)", margin: "0 0 4px 0", letterSpacing: "-0.2px" }}>
-            🔍 Results for "{query}"
+          <h2 style={{ fontSize: isMobile ? "18px" : "22px", fontWeight: 800, color: "var(--text-main)", margin: "0 0 4px 0", letterSpacing: "-0.2px", display: "flex", alignItems: "center", gap: "8px" }}>
+            <FaSearch size={17} style={{ color: "var(--primary)" }} /> {query ? `Results for "${query}"` : "All Professionals"}
           </h2>
           <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: isMobile ? "12.5px" : "14px", fontWeight: 500 }}>
             Found {processedWorkers.length} verified professional{processedWorkers.length === 1 ? "" : "s"} near your location.
@@ -296,7 +297,7 @@ function SearchResults() {
           )}
 
           {/* Results Listings */}
-          <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column", gap: "var(--fs-xs, 12px)", minWidth: 0 }}>
+          <div style={{ flex: 1, width: "100%", display: "flex", flexDirection: "column", gap: "12px", minWidth: 0 }}>
             {loading ? (
               <div className="premium-card" style={{ padding: "40px 20px", textAlign: "center", borderRadius: "16px", border: "1.5px solid var(--border-color)" }}>
                 <p style={{ fontStyle: "italic", color: "var(--text-secondary)", fontSize: "14px", fontWeight: 500, margin: 0 }}>
@@ -305,7 +306,7 @@ function SearchResults() {
               </div>
             ) : processedWorkers.length === 0 ? (
               <div className="premium-card" style={{ padding: "40px 20px", textAlign: "center", borderRadius: "16px", border: "1.5px solid var(--border-color)" }}>
-                <span style={{ fontSize: "40px", display: "block", marginBottom: "8px" }}>🔍</span>
+                <FaSearch size={32} style={{ color: "var(--text-muted)", display: "block", margin: "0 auto 10px" }} />
                 <h3 style={{ margin: "0 0 6px 0", color: "var(--text-main)", fontSize: "17px", fontWeight: 800 }}>No professionals found</h3>
                 <p style={{ margin: 0, color: "var(--text-secondary)", fontSize: "13.5px" }}>Try using alternate search keywords or resetting filters.</p>
               </div>
@@ -340,13 +341,13 @@ function SearchResults() {
                   }}
                 >
                   {/* Top Row: Avatar + Name + Category + Rating */}
-                  <div style={{ display: "flex", alignItems: "center", gap: "var(--fs-xs, 12px)", width: "100%" }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: "12px", width: "100%" }}>
                     {/* Avatar */}
                     <div 
                       style={{ 
                         width: isMobile ? "46px" : "54px", 
                         height: isMobile ? "46px" : "54px", 
-                        borderRadius: "var(--fs-xs, 12px)", 
+                        borderRadius: "12px", 
                         background: "linear-gradient(135deg, var(--primary) 0%, var(--secondary) 100%)",
                         display: "flex",
                         alignItems: "center",
@@ -357,11 +358,7 @@ function SearchResults() {
                         boxShadow: "0 3px 8px rgba(0, 0, 0, 0.08)"
                       }}
                     >
-                      {worker.service && worker.service.toLowerCase().includes("doc") ? "🩺" : 
-                       worker.service && worker.service.toLowerCase().includes("plumb") ? "🔧" : 
-                       worker.service && worker.service.toLowerCase().includes("paint") ? "🎨" : 
-                       worker.service && worker.service.toLowerCase().includes("car") ? "🚗" : 
-                       worker.service && worker.service.toLowerCase().includes("electr") ? "⚡" : "👷"}
+                      <ServiceIcon name={worker.service} size={isMobile ? 20 : 24} />
                     </div>
 
                     {/* Middle: Name & Badges */}
@@ -387,7 +384,7 @@ function SearchResults() {
                       </div>
 
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "var(--warning)", fontWeight: 800, fontSize: "12.5px" }}>
+                        <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "var(--accent-text)", fontWeight: 800, fontSize: "12.5px" }}>
                           <FaStar size={12} /> {worker.rating || "5.0"}
                         </span>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: "3px", color: "var(--text-secondary)", fontSize: "var(--fs-xs, 12px)", fontWeight: 600 }}>
@@ -395,7 +392,7 @@ function SearchResults() {
                         </span>
                         {worker.distanceKm !== undefined && (
                           <span style={{ backgroundColor: "rgba(49, 82, 91, 0.08)", color: "var(--text-main)", padding: "1px 7px", borderRadius: "10px", fontSize: "var(--fs-xs, 12px)", fontWeight: 700 }}>
-                            {worker.distanceKm < 0.5 ? "Under 0.5 km away" : `${worker.distanceKm} km away`}
+                            {worker.distanceKm < 0.5 ? "< 0.5 km away" : `${worker.distanceKm} km away`}
                           </span>
                         )}
                       </div>
@@ -410,7 +407,7 @@ function SearchResults() {
                     <div>
                       <span style={{ fontSize: "var(--fs-xs, 12px)", color: "var(--text-secondary)", display: "block", fontWeight: 600 }}>Standard Rate</span>
                       <span style={{ fontSize: "16px", fontWeight: 800, color: "var(--text-main)", letterSpacing: "-0.2px" }}>
-                        ₹{worker.price || 349}
+                        ₹{Math.round(Number(worker.price) || 349).toLocaleString("en-IN")}
                       </span>
                     </div>
 
@@ -433,7 +430,7 @@ function SearchResults() {
                           boxShadow: "0 3px 10px rgba(49, 82, 91, 0.15)"
                         }}
                       >
-                        Book Now ➔
+                        Book Now <FaArrowRight size={11} />
                       </button>
                     </Link>
                   </div>
